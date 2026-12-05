@@ -18,6 +18,7 @@ static const int MAX_CUTS = 10000000;
 //#define CGL_ZH_ADVANCED_DEBUG_PRINT_CUTS
 //#define CGL_ZH_ADVANCED_DEBUG_PRINT_TIMING
 //#define CGL_ZH_ADVANCED_DEBUG_TIMING
+//#define POOL
 
 /* #define CGL_ZH_ADVANCED_DEBUG_TIMING  */
 #undef CGL_ZH_ADVANCED_DEBUG_TIMING
@@ -2355,7 +2356,8 @@ cut *Cgl012Cut::get_cut(
   ccoef = reinterpret_cast<int *> (calloc(inp_ilp->mc,sizeof(int)));
   if ( ccoef == NULL ) alloc_error(const_cast<char*>("ccoef"));
   ncomb = 0;
-  comb = reinterpret_cast<int *> (calloc(inp_ilp->mr,sizeof(int)));
+  /* At most one constraint is contributed by each cycle edge. */
+  comb = reinterpret_cast<int *> (calloc(s_cyc->length,sizeof(int)));
   if ( comb == NULL ) alloc_error(const_cast<char*>("comb"));
   flag_comb = reinterpret_cast<short int *> (calloc(inp_ilp->mr,sizeof(short int)));
   if ( flag_comb == NULL ) alloc_error(const_cast<char*>("flag_comb"));
@@ -2428,7 +2430,12 @@ if ( gap < 0.0 ) gap = -gap;
 if ( gap > maxgap ) maxgap = gap;
   v_cut->n_of_constr = ncomb;
   v_cut->constr_list = comb;
+#if defined(POOL) || defined(CGL_ZH_ADVANCED_DEBUG_PRINT_CUTS)
   v_cut->in_constr_list = flag_comb;
+#else
+  /* The membership flags are only needed while constructing the cut. */
+  free(flag_comb);
+#endif
 
   free(ccoef);
 
@@ -3058,7 +3065,6 @@ EXIT_CUTS:
 
 #ifndef CGGGGG
 static int sep_iter = 0; /* number of the current separation iteration */
-//#define POOL 
 #ifdef POOL 
 static pool_cut_list *pool = NULL; /* information about the cuts separated
 				      so far, used to decide when they should 
