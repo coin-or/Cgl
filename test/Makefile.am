@@ -8,12 +8,15 @@
 #                          unitTest for Cgl                            #
 ########################################################################
 
-noinst_PROGRAMS = unitTest
+noinst_PROGRAMS = unitTest knapsack-experimental-test
 
 unitTest_SOURCES = unitTest.cpp
 
 # List libraries we need to link in
 unitTest_LDADD = ../src/CglCommon/libCgl.la $(CGLUNITTEST_LFLAGS)
+
+knapsack_experimental_test_SOURCES = knapsack-experimental-test.cpp
+knapsack_experimental_test_LDADD = ../src/CglCommon/libCgl.la $(CGLUNITTEST_LFLAGS)
 
 # Here list all include flags, relative to this "srcdir" directory.
 AM_CPPFLAGS  = -I$(srcdir)/../src/CglCommon
@@ -42,7 +45,8 @@ AM_CPPFLAGS += -DTESTDIR=\"`$(CYGPATH_W) $(srcdir)/CglTestData | sed -e 's/\\\\/
 
 AM_LDFLAGS = $(LT_LDFLAGS)
 
-test: unitTest$(EXEEXT)
+test: unitTest$(EXEEXT) knapsack-experimental-test$(EXEEXT)
+	./knapsack-experimental-test$(EXEEXT)
 	./unitTest$(EXEEXT)
 
 .PHONY: test

@@ -10,6 +10,8 @@
 #include "CglCutGenerator.hpp"
 #include "CglTreeInfo.hpp"
 
+class CoinConflictGraph;
+
 /** Knapsack Cover Cut Generator Class */
 class CGLLIB_EXPORT CglKnapsackCover : public CglCutGenerator {
    friend CGLLIB_EXPORT void CglKnapsackCoverUnitTest(const OsiSolverInterface * siP,
@@ -69,6 +71,54 @@ public:
   /// Switch on expensive cuts
   inline void switchOnExpensive()
   { expensiveCuts_=true;}
+
+  /** Conflict-aware (cover by disjoint cliques) separation, using the
+      solver's conflict graph (si.getCGraph()).
+      Items of a canonical knapsack whose literals form a clique are merged
+      into one virtual item (weight = lightest member), and the usual
+      cover finders + lifting run on that virtual knapsack. Cuts are then
+      expanded back to the original (possibly complemented) variables.
+      Mode is a bit mask: 0 off, 1 post (groups seeded by a greedy cover,
+      representative is the lightest item), 2 pre (groups formed by
+      decreasing LP value with weights within the tolerance), 3 both. */
+  inline void setConflictMode(int mode)
+  { conflictMode_ = mode; }
+  inline int getConflictMode() const
+  { return conflictMode_; }
+  /// Enable conflict-aware separation at tree nodes independently of root.
+  inline void setConflictTreeEnabled(bool enabled)
+  { conflictTreeEnabled_ = enabled; }
+  inline bool conflictTreeEnabled() const
+  { return conflictTreeEnabled_ && !conflictTreeSuppressed_; }
+  /// Suppress tree separation temporarily without changing the configured mode.
+  inline void setConflictTreeSuppressed(bool suppressed)
+  { conflictTreeSuppressed_ = suppressed; }
+  /** Relative weight tolerance for "pre" grouping: a group is accepted
+      only if max weight <= (1+tol) * min weight (0 = equal weights). */
+  inline void setConflictWeightTolerance(double tol)
+  { conflictWeightTol_ = (tol >= 0.0) ? tol : 0.0; }
+  inline double getConflictWeightTolerance() const
+  { return conflictWeightTol_; }
+  /// Number of violated conflict-aware cuts added since construction
+  inline int numberConflictCuts() const
+  { return numberConflictCuts_; }
+  /// Rows given to the conflict-aware separation since construction
+  inline int numberConflictRowsChecked() const
+  { return numberConflictRowsChecked_; }
+  /// Of those, rows with at least two conflicting items (grouping tried)
+  inline int numberConflictRowsGrouped() const
+  { return numberConflictRowsGrouped_; }
+  /// Wall-clock seconds spent in the conflict-aware separation
+  inline double conflictSeparationTime() const
+  { return conflictTime_; }
+  /// Add the conflict-aware statistics of another copy (e.g. a thread's)
+  inline void addConflictStatistics(const CglKnapsackCover &other)
+  {
+    numberConflictCuts_ += other.numberConflictCuts_;
+    numberConflictRowsChecked_ += other.numberConflictRowsChecked_;
+    numberConflictRowsGrouped_ += other.numberConflictRowsGrouped_;
+    conflictTime_ += other.conflictTime_;
+  }
 private:
   
  // Private member methods
@@ -76,6 +126,17 @@ private:
 
   /**@name Private methods */
   //@{
+
+  /// All cover finders + lifting on a canonical knapsack (index space [0,nCols))
+  void separateCanonicalKnapsack(int nCols, CoinPackedVector &krow,
+    double &b, int *complement, double *xstar, int rowIndex, double rowub,
+    int longRow, int longRow2, OsiCuts &cs);
+
+  /// Conflict-aware separation on a canonical knapsack, see setConflictMode
+  void separateConflictAware(const CoinConflictGraph *cgraph, int nCols,
+    const CoinPackedVector &krow, double b, const int *complement,
+    const double *xstar, const double *colsol, int rowIndex, double rowub,
+    int longRow, int longRow2, size_t *cgTemp, char *cgIv, OsiCuts &cs);
 
   /** deriveAKnapsack 
                  returns 1 if it is able to derive
@@ -258,6 +319,17 @@ private:
   int* rowsToCheck_;
   /// exactKnapsack can be expensive - this switches off some
   bool expensiveCuts_;
+  /// Conflict-aware separation mode (bit mask, see setConflictMode)
+  int conflictMode_;
+  bool conflictTreeEnabled_;
+  bool conflictTreeSuppressed_;
+  /// Relative weight tolerance for "pre" grouping
+  double conflictWeightTol_;
+  /// Statistics: conflict-aware cuts added
+  int numberConflictCuts_;
+  int numberConflictRowsChecked_;
+  int numberConflictRowsGrouped_;
+  double conflictTime_;
   /// Cliques
   /// **** TEMP so can reference from listing
   const OsiSolverInterface * solver_;

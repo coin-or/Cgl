@@ -12,6 +12,232 @@
 #include "CoinPragma.hpp"
 #include "CglKnapsackCover.hpp"
 #include "CoinPackedMatrix.hpp"
+#include "OsiRowCut.hpp"
+#include "OsiCuts.hpp"
+#include <vector>
+
+static void
+liftingBreakpointUnitTest(const OsiSolverInterface *baseSiP)
+{
+  const int n = 7;
+  const double weights[n] = { 5.8979591836734473, 3.5943877551020229,
+    4.5127551020407948, 2.9489795918367192, -2.9489795918367223,
+    -2.9489795918367223, -2.9489795918367223 };
+  const double solution[n] = { 0.32290887142773023, 0, 0.49899536691225393,
+    0.088519179184342836, 0.99999999999999989, 0.24896898181046234,
+    0.24896898181046234 };
+  const double offsets[] = { -1.0e-7, 0.0, 1.0e-7, 2.0e-6 };
+  for (unsigned int trial = 0; trial < sizeof(offsets) / sizeof(offsets[0]); ++trial) {
+    OsiSolverInterface *si = baseSiP->clone();
+    CoinPackedMatrix matrix(false, 0, 0);
+    matrix.setDimensions(0, n);
+    CoinPackedVector row;
+    double a[n], lower[n], upper[n], objective[n];
+    for (int j = 0; j < n; ++j) {
+      a[j] = weights[j] + (j == 0 ? offsets[trial] : 0.0);
+      row.insert(j, a[j]);
+      lower[j] = 0.0;
+      upper[j] = 1.0;
+      objective[j] = 0.0;
+    }
+    matrix.appendRow(row);
+    const double rowLower = -si->getInfinity();
+    const double rowUpper = 2.34365e-15;
+    si->loadProblem(matrix, lower, upper, objective, &rowLower, &rowUpper);
+    for (int j = 0; j < n; ++j)
+      si->setInteger(j);
+    si->setColSolution(solution);
+
+    CglKnapsackCover generator;
+    OsiCuts cuts;
+    CglTreeInfo info;
+    info.pass = 2;
+    info.inTree = true;
+    generator.generateCuts(*si, cuts, info);
+    assert(cuts.sizeRowCuts() > 0);
+    for (int point = 0; point < (1 << n); ++point) {
+      double activity = 0.0;
+      for (int j = 0; j < n; ++j)
+        activity += a[j] * ((point >> j) & 1);
+      if (activity > rowUpper + 1.0e-6)
+        continue;
+      for (int k = 0; k < cuts.sizeRowCuts(); ++k) {
+        const OsiRowCut &cut = cuts.rowCut(k);
+        const CoinPackedVector &cutRow = cut.row();
+        double lhs = 0.0;
+        for (int j = 0; j < cutRow.getNumElements(); ++j)
+          lhs += cutRow.getElements()[j] * ((point >> cutRow.getIndices()[j]) & 1);
+        assert(lhs <= cut.ub() + 1.0e-7);
+        assert(lhs >= cut.lb() - 1.0e-7);
+      }
+    }
+    delete si;
+  }
+}
+
+//--------------------------------------------------------------------------
+static void
+conflictAwareUnitTest(const OsiSolverInterface *baseSiP)
+{
+  // Conflict-aware (cover by disjoint cliques) cuts on the example of
+  // Luiz, Santos, Uchoa, "Cover by disjoint cliques cuts for the knapsack
+  // problem with conflicting items", ORL 49 (2021): n=8, b=15. Variables in
+  // complementMask are modelled through their complement z = 1-x, so the
+  // conflicts involve complemented literals. Every cut is checked against
+  // all 2^8 integer feasible points, and conflict-aware separation must give
+  // a strictly better bound than the plain generator.
+  {
+    const int n = 8;
+    const double a[n] = { 3, 4, 4, 5, 7, 9, 9, 10 };
+    const double p[n] = { 10, 8, 4, 6, 8, 6, 9, 6 };
+    const double cap = 15.0;
+    const int edges[][2] = { { 0, 3 }, { 1, 3 }, { 1, 4 }, { 1, 6 }, { 3, 6 }, { 3, 7 }, { 4, 5 }, { 4, 6 }, { 4, 7 }, { 5, 6 }, { 5, 7 }, { 6, 7 } };
+    const int nEdges = sizeof(edges) / sizeof(edges[0]);
+    // the LP has the maximal cliques, as after clique separation
+    const int cliques[][4] = { { 0, 3, -1, -1 }, { 1, 3, 6, -1 }, { 1, 4, 6, -1 }, { 3, 6, 7, -1 }, { 4, 5, 6, 7 } };
+    const int nCliques = sizeof(cliques) / sizeof(cliques[0]);
+    const int masks[] = { 0, (1 << 1) | (1 << 4) | (1 << 7), 0xff };
+    for (int im = 0; im < 3; im++) {
+      const int mask = masks[im];
+      double bound[2];
+      int nConflictCuts = 0;
+      for (int mode = 0; mode < 4; mode += 3) {
+        OsiSolverInterface *si = baseSiP->clone();
+        std::vector< double > obj(n), clb(n, 0.0), cub(n, 1.0);
+        double objOffset = 0.0;
+        for (int j = 0; j < n; j++) {
+          bool c = ((mask >> j) & 1) != 0;
+          obj[j] = c ? p[j] : -p[j];
+          if (c)
+            objOffset -= p[j];
+        }
+        CoinPackedMatrix mat(false, 0, 0);
+        mat.setDimensions(0, n);
+        std::vector< double > rlb, rub;
+        {
+          CoinPackedVector row;
+          double rhs = cap;
+          for (int j = 0; j < n; j++) {
+            bool c = ((mask >> j) & 1) != 0;
+            row.insert(j, c ? -a[j] : a[j]);
+            if (c)
+              rhs -= a[j];
+          }
+          mat.appendRow(row);
+          rlb.push_back(-si->getInfinity());
+          rub.push_back(rhs);
+        }
+        for (int e = 0; e < nCliques; e++) {
+          CoinPackedVector row;
+          double rhs = 1.0;
+          for (int t = 0; t < 4 && cliques[e][t] >= 0; t++) {
+            int j = cliques[e][t];
+            bool c = ((mask >> j) & 1) != 0;
+            row.insert(j, c ? -1.0 : 1.0);
+            if (c)
+              rhs -= 1.0;
+          }
+          mat.appendRow(row);
+          rlb.push_back(-si->getInfinity());
+          rub.push_back(rhs);
+        }
+        si->loadProblem(mat, &clb[0], &cub[0], &obj[0], &rlb[0], &rub[0]);
+        for (int j = 0; j < n; j++)
+          si->setInteger(j);
+        si->checkCGraph();
+        si->initialSolve();
+        assert(si->isProvenOptimal());
+        if (mode == 3 && mask == 0) {
+          CglKnapsackCover disabled;
+          disabled.setConflictMode(3);
+          disabled.setConflictTreeEnabled(false);
+          CglKnapsackCover copied(disabled);
+          assert(!copied.conflictTreeEnabled());
+          CglKnapsackCover assigned;
+          assigned = disabled;
+          assert(!assigned.conflictTreeEnabled());
+          assigned.setConflictTreeSuppressed(true);
+          assigned.setConflictTreeSuppressed(false);
+          assert(!assigned.conflictTreeEnabled());
+          CglTreeInfo info;
+          info.pass = 0;
+          info.inTree = false;
+          OsiCuts rootCuts;
+          disabled.generateCuts(*si, rootCuts, info);
+          assert(disabled.numberConflictCuts() > 0);
+          const int rootConflictCuts = disabled.numberConflictCuts();
+          info.inTree = true;
+          OsiCuts treeCuts, plainCuts;
+          disabled.generateCuts(*si, treeCuts, info);
+          assert(disabled.numberConflictCuts() == rootConflictCuts);
+          CglKnapsackCover plain;
+          plain.generateCuts(*si, plainCuts, info);
+          assert(treeCuts.sizeRowCuts() == plainCuts.sizeRowCuts());
+          for (int k = 0; k < treeCuts.sizeRowCuts(); ++k)
+            assert(treeCuts.rowCut(k).row().isEquivalent(plainCuts.rowCut(k).row(), CoinRelFltEq(1.0e-9)));
+          CglKnapsackCover enabled;
+          enabled.setConflictMode(3);
+          enabled.setConflictTreeSuppressed(true);
+          assert(!CglKnapsackCover(enabled).conflictTreeEnabled());
+          enabled.setConflictTreeSuppressed(false);
+          OsiCuts enabledCuts;
+          enabled.generateCuts(*si, enabledCuts, info);
+          assert(enabled.numberConflictCuts() > 0);
+        }
+        CglKnapsackCover gen;
+        gen.setConflictMode(mode);
+        for (int round = 0; round < 20; round++) {
+          OsiCuts cs;
+          CglTreeInfo info;
+          info.pass = 0;
+          info.inTree = false;
+          gen.generateCuts(*si, cs, info);
+          if (!cs.sizeRowCuts())
+            break;
+          // brute-force validity of every cut
+          for (int r = 0; r < cs.sizeRowCuts(); r++) {
+            const OsiRowCut &rc = cs.rowCut(r);
+            for (int pt = 0; pt < (1 << n); pt++) {
+              double w = 0.0;
+              bool feas = true;
+              for (int j = 0; j < n; j++)
+                if ((pt >> j) & 1)
+                  w += a[j];
+              for (int e = 0; e < nEdges && feas; e++)
+                feas = !(((pt >> edges[e][0]) & 1) && ((pt >> edges[e][1]) & 1));
+              if (!feas || w > cap)
+                continue;
+              double lhs = 0.0;
+              const CoinPackedVector &rv = rc.row();
+              for (int k = 0; k < rv.getNumElements(); k++) {
+                int j = rv.getIndices()[k];
+                double xj = (pt >> j) & 1;
+                if ((mask >> j) & 1)
+                  xj = 1.0 - xj;
+                lhs += rv.getElements()[k] * xj;
+              }
+              assert(lhs <= rc.ub() + 1.0e-7);
+            }
+          }
+          si->applyCuts(cs);
+          si->resolve();
+          assert(si->isProvenOptimal());
+        }
+        bound[mode ? 1 : 0] = -(si->getObjValue() + objOffset);
+        if (mode)
+          nConflictCuts = gen.numberConflictCuts();
+        delete si;
+      }
+      printf("CglKnapsackCover conflict-aware test mask %#x: bound plain %g, conflict-aware %g (%d conflict cuts), optimum 22\n",
+        mask, bound[0], bound[1], nConflictCuts);
+      fflush(stdout);
+      assert(nConflictCuts > 0);
+      assert(bound[1] < bound[0] - 1.0e-6);
+      assert(bound[1] >= 22.0 - 1.0e-6);
+    }
+  }
+
+}
 
 //--------------------------------------------------------------------------
 void
@@ -21,6 +247,9 @@ CglKnapsackCoverUnitTest(
 {
   int i;
   CoinRelFltEq eq(0.000001);
+
+  liftingBreakpointUnitTest(baseSiP);
+  conflictAwareUnitTest(baseSiP);
 
   // Test default constructor
   {

@@ -115,7 +115,7 @@ CONFIG_CLEAN_VPATH_FILES =
 LTLIBRARIES = $(noinst_LTLIBRARIES)
 libCglKnapsackCover_la_LIBADD =
 am_libCglKnapsackCover_la_OBJECTS = CglKnapsackCover.lo \
-	CglKnapsackCoverTest.lo
+	CglKnapsackCoverTest.lo CglKnapsackCoverExperimental.lo
 libCglKnapsackCover_la_OBJECTS = $(am_libCglKnapsackCover_la_OBJECTS)
 AM_V_lt = $(am__v_lt_@AM_V@)
 am__v_lt_ = $(am__v_lt_@AM_DEFAULT_V@)
@@ -137,6 +137,7 @@ DEFAULT_INCLUDES = -I.@am__isrc@ -I$(top_builddir)/src/CglCommon
 depcomp = $(SHELL) $(top_srcdir)/depcomp
 am__maybe_remake_depfiles = depfiles
 am__depfiles_remade = ./$(DEPDIR)/CglKnapsackCover.Plo \
+	./$(DEPDIR)/CglKnapsackCoverExperimental.Plo \
 	./$(DEPDIR)/CglKnapsackCoverTest.Plo
 am__mv = mv -f
 CXXCOMPILE = $(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) \
@@ -386,7 +387,9 @@ top_srcdir = @top_srcdir@
 noinst_LTLIBRARIES = libCglKnapsackCover.la
 
 # List all source files for this library, including headers
-libCglKnapsackCover_la_SOURCES = CglKnapsackCover.cpp CglKnapsackCover.hpp CglKnapsackCoverTest.cpp
+libCglKnapsackCover_la_SOURCES = CglKnapsackCover.cpp CglKnapsackCover.hpp CglKnapsackCoverTest.cpp \
+	CglKnapsackCoverExperimental.cpp CglKnapsackCoverExperimental.hpp
+
 
 # This is for libtool
 AM_LDFLAGS = $(LT_LDFLAGS)
@@ -401,7 +404,7 @@ AM_CPPFLAGS = $(CGLLIB_CFLAGS)
 # Here list all the header files that are required by a user of the library,
 # and that therefore should be installed in $(includedir)/coin-or.
 includecoindir = $(includedir)/coin-or
-includecoin_HEADERS = CglKnapsackCover.hpp
+includecoin_HEADERS = CglKnapsackCover.hpp CglKnapsackCoverExperimental.hpp
 all: all-am
 
 .SUFFIXES:
@@ -455,6 +458,7 @@ distclean-compile:
 	-rm -f *.tab.c
 
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/CglKnapsackCover.Plo@am__quote@ # am--include-marker
+@AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/CglKnapsackCoverExperimental.Plo@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/CglKnapsackCoverTest.Plo@am__quote@ # am--include-marker
 
 $(am__depfiles_remade):
@@ -609,6 +613,7 @@ clean-am: clean-generic clean-libtool clean-noinstLTLIBRARIES \
 
 distclean: distclean-am
 	-rm -f ./$(DEPDIR)/CglKnapsackCover.Plo
+	-rm -f ./$(DEPDIR)/CglKnapsackCoverExperimental.Plo
 	-rm -f ./$(DEPDIR)/CglKnapsackCoverTest.Plo
 	-rm -f Makefile
 distclean-am: clean-am distclean-compile distclean-generic \
@@ -656,6 +661,7 @@ installcheck-am:
 
 maintainer-clean: maintainer-clean-am
 	-rm -f ./$(DEPDIR)/CglKnapsackCover.Plo
+	-rm -f ./$(DEPDIR)/CglKnapsackCoverExperimental.Plo
 	-rm -f ./$(DEPDIR)/CglKnapsackCoverTest.Plo
 	-rm -f Makefile
 maintainer-clean-am: distclean-am maintainer-clean-generic

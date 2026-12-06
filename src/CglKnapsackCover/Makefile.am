@@ -13,7 +13,8 @@
 noinst_LTLIBRARIES = libCglKnapsackCover.la
 
 # List all source files for this library, including headers
-libCglKnapsackCover_la_SOURCES = CglKnapsackCover.cpp CglKnapsackCover.hpp CglKnapsackCoverTest.cpp
+libCglKnapsackCover_la_SOURCES = CglKnapsackCover.cpp CglKnapsackCover.hpp CglKnapsackCoverTest.cpp \
+	CglKnapsackCoverExperimental.cpp CglKnapsackCoverExperimental.hpp
 
 # This is for libtool
 AM_LDFLAGS = $(LT_LDFLAGS)
@@ -28,4 +29,4 @@ AM_CPPFLAGS = $(CGLLIB_CFLAGS)
 # Here list all the header files that are required by a user of the library,
 # and that therefore should be installed in $(includedir)/coin-or.
 includecoindir = $(includedir)/coin-or
-includecoin_HEADERS = CglKnapsackCover.hpp
+includecoin_HEADERS = CglKnapsackCover.hpp CglKnapsackCoverExperimental.hpp
