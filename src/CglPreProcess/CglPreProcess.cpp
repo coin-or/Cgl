@@ -5311,6 +5311,9 @@ void CglPreProcess::postProcess(OsiSolverInterface &modelIn, int deleteStuff)
   }
   delete [] scBound;
   //double time1 = CoinCpuTime();
+  // set below if the final LP is not needed; outside the Clp-only code, as
+  // it decides whether to solve the final LP in every build
+  bool skippedInitialSolve = false;
 #ifdef CGL_HAS_CLP
   OsiClpSolverInterface * originalSolver =
     getClpSolver(originalModel_);
@@ -5337,7 +5340,6 @@ void CglPreProcess::postProcess(OsiSolverInterface &modelIn, int deleteStuff)
   // solver not Clp, more than one column still free, or a tolerance
   // violation) simply falls through unchanged to the original, always
   // correct, unconditional initialSolve() below.
-  bool skippedInitialSolve = false;
   if (originalSolver && numberFixedFinal == numberColumnsFinal
     && numberColumnsFinal > 0) {
     const int numberRows = originalModel_->getNumRows();
