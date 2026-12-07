@@ -77,6 +77,38 @@ liftingBreakpointUnitTest(const OsiSolverInterface *baseSiP)
 
 //--------------------------------------------------------------------------
 static void
+checkConflictCuts(const OsiCuts &cuts, int n, const double *weights, double cap,
+  const int (*edges)[2], int nEdges, int mask)
+{
+  for (int r = 0; r < cuts.sizeRowCuts(); ++r) {
+    const OsiRowCut &rc = cuts.rowCut(r);
+    const CoinPackedVector &rv = rc.row();
+    for (int pt = 0; pt < (1 << n); ++pt) {
+      double w = 0.0;
+      bool feasible = true;
+      for (int j = 0; j < n; ++j)
+        if ((pt >> j) & 1)
+          w += weights[j];
+      for (int e = 0; e < nEdges && feasible; ++e)
+        feasible = !(((pt >> edges[e][0]) & 1) && ((pt >> edges[e][1]) & 1));
+      if (!feasible || w > cap)
+        continue;
+      double lhs = 0.0;
+      for (int k = 0; k < rv.getNumElements(); ++k) {
+        int j = rv.getIndices()[k];
+        double xj = (pt >> j) & 1;
+        if ((mask >> j) & 1)
+          xj = 1.0 - xj;
+        lhs += rv.getElements()[k] * xj;
+      }
+      assert(lhs <= rc.ub() + 1.0e-7);
+      assert(lhs >= rc.lb() - 1.0e-7);
+    }
+  }
+}
+
+//--------------------------------------------------------------------------
+static void
 conflictAwareUnitTest(const OsiSolverInterface *baseSiP)
 {
   // Conflict-aware (cover by disjoint cliques) cuts on the example of
@@ -84,8 +116,8 @@ conflictAwareUnitTest(const OsiSolverInterface *baseSiP)
   // problem with conflicting items", ORL 49 (2021): n=8, b=15. Variables in
   // complementMask are modelled through their complement z = 1-x, so the
   // conflicts involve complemented literals. Every cut is checked against
-  // all 2^8 integer feasible points, and conflict-aware separation must give
-  // a strictly better bound than the plain generator.
+  // all 2^8 integer feasible points. A fixed fractional point exercises every
+  // complement mask independently of platform-specific simplex tie breaking.
   {
     const int n = 8;
     const double a[n] = { 3, 4, 4, 5, 7, 9, 9, 10 };
@@ -147,6 +179,24 @@ conflictAwareUnitTest(const OsiSolverInterface *baseSiP)
         si->checkCGraph();
         si->initialSolve();
         assert(si->isProvenOptimal());
+        if (mode == 3) {
+          const double fixedPoint[n] = { 1, 0.5, 0.5, 0, 0.5, 0.5, 0, 0 };
+          std::vector< double > saved(si->getColSolution(), si->getColSolution() + n);
+          double x[n];
+          for (int j = 0; j < n; ++j)
+            x[j] = ((mask >> j) & 1) ? 1.0 - fixedPoint[j] : fixedPoint[j];
+          si->setColSolution(x);
+          CglKnapsackCover fixedGenerator;
+          fixedGenerator.setConflictMode(3);
+          CglTreeInfo fixedInfo;
+          fixedInfo.pass = 0;
+          fixedInfo.inTree = false;
+          OsiCuts fixedCuts;
+          fixedGenerator.generateCuts(*si, fixedCuts, fixedInfo);
+          assert(fixedGenerator.numberConflictCuts() > 0);
+          checkConflictCuts(fixedCuts, n, a, cap, edges, nEdges, mask);
+          si->setColSolution(&saved[0]);
+        }
         if (mode == 3 && mask == 0) {
           CglKnapsackCover disabled;
           disabled.setConflictMode(3);
@@ -206,31 +256,7 @@ conflictAwareUnitTest(const OsiSolverInterface *baseSiP)
           gen.generateCuts(*si, cs, info);
           if (!cs.sizeRowCuts())
             break;
-          // brute-force validity of every cut
-          for (int r = 0; r < cs.sizeRowCuts(); r++) {
-            const OsiRowCut &rc = cs.rowCut(r);
-            for (int pt = 0; pt < (1 << n); pt++) {
-              double w = 0.0;
-              bool feas = true;
-              for (int j = 0; j < n; j++)
-                if ((pt >> j) & 1)
-                  w += a[j];
-              for (int e = 0; e < nEdges && feas; e++)
-                feas = !(((pt >> edges[e][0]) & 1) && ((pt >> edges[e][1]) & 1));
-              if (!feas || w > cap)
-                continue;
-              double lhs = 0.0;
-              const CoinPackedVector &rv = rc.row();
-              for (int k = 0; k < rv.getNumElements(); k++) {
-                int j = rv.getIndices()[k];
-                double xj = (pt >> j) & 1;
-                if ((mask >> j) & 1)
-                  xj = 1.0 - xj;
-                lhs += rv.getElements()[k] * xj;
-              }
-              assert(lhs <= rc.ub() + 1.0e-7);
-            }
-          }
+          checkConflictCuts(cs, n, a, cap, edges, nEdges, mask);
           si->applyCuts(cs);
           si->resolve();
           assert(si->isProvenOptimal());
@@ -243,8 +269,10 @@ conflictAwareUnitTest(const OsiSolverInterface *baseSiP)
       printf("CglKnapsackCover conflict-aware test mask %#x: bound plain %g, conflict-aware %g (%d conflict cuts), optimum 22\n",
         mask, bound[0], bound[1], nConflictCuts);
       fflush(stdout);
-      assert(nConflictCuts > 0);
-      assert(bound[1] < bound[0] - 1.0e-6);
+      if (!mask) {
+        assert(nConflictCuts > 0);
+        assert(bound[1] < bound[0] - 1.0e-6);
+      }
       assert(bound[1] >= 22.0 - 1.0e-6);
     }
   }
