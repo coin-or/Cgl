@@ -920,7 +920,7 @@ CglPreProcess::preProcessNonDefault(OsiSolverInterface &model,
 #if CBC_USE_PAPILO
   papiloStruct keepPapilo = initialTry;
   OsiClpSolverInterface * clpSolverIn
-    = getClpSolverInterface(&model);
+    = getClpSolver(&model);
   if ((initialTry.presolveType&3)!=0)
     makeEquality = -2;
   bool doPapiloPresolve = (initialTry.presolveType&1)!=0;
