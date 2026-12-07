@@ -48,6 +48,73 @@
 #include "CglClique.hpp"
 #include "CglFlowCover.hpp"
 #include "CglZeroHalf.hpp"
+#include "CoinPackedMatrix.hpp"
+#include "OsiCuts.hpp"
+
+#ifdef CGL_HAS_OSICLP
+static void liftingBreakpointTest()
+{
+  const int n = 7;
+  const double weights[n] = { 5.8979591836734429, 3.5943877551020229,
+    4.5127551020407948, 2.9489795918367192, -2.9489795918367245,
+    -2.9489795918367232, -2.9489795918367232 };
+  const double solution[n] = { 0.32290887142773023, 0, 0.49899536691225393,
+    0.088519179184342836, 0.99999999999999989, 0.24896898181046234,
+    0.24896898181046234 };
+  const double offsets[] = { -1.0e-7, 0.0, 1.0e-7, 2.0e-6 };
+  for (unsigned int trial = 0; trial < sizeof(offsets) / sizeof(offsets[0]); ++trial) {
+    OsiClpSolverInterface si;
+    CoinPackedMatrix matrix(false, 0, 0);
+    matrix.setDimensions(0, n);
+    CoinPackedVector row;
+    double a[n], lower[n], upper[n], objective[n];
+    for (int j = 0; j < n; ++j) {
+      a[j] = weights[j] + (j == 0 ? offsets[trial] : 0.0);
+      row.insert(j, a[j]);
+      lower[j] = 0.0;
+      upper[j] = 1.0;
+      objective[j] = 0.0;
+    }
+    matrix.appendRow(row);
+    const double rowLower = -si.getInfinity();
+    const double rowUpper = -4.4408920985006262e-15;
+    si.loadProblem(matrix, lower, upper, objective, &rowLower, &rowUpper);
+    for (int j = 0; j < n; ++j)
+      si.setInteger(j);
+    si.setColSolution(solution);
+
+    CglKnapsackCover generator;
+    OsiCuts cuts;
+    CglTreeInfo info;
+    info.pass = 2;
+    info.inTree = true;
+    generator.generateCuts(si, cuts, info);
+    if (!cuts.sizeRowCuts()) {
+      std::cerr << "Lifting breakpoint test generated no cuts\n";
+      std::abort();
+    }
+    for (int point = 0; point < (1 << n); ++point) {
+      long double activity = 0.0;
+      for (int j = 0; j < n; ++j)
+        activity += a[j] * ((point >> j) & 1);
+      if (activity > rowUpper)
+        continue;
+      for (int k = 0; k < cuts.sizeRowCuts(); ++k) {
+        const OsiRowCut &cut = cuts.rowCut(k);
+        const CoinPackedVector &cutRow = cut.row();
+        double lhs = 0.0;
+        for (int j = 0; j < cutRow.getNumElements(); ++j)
+          lhs += cutRow.getElements()[j] * ((point >> cutRow.getIndices()[j]) & 1);
+        if (lhs > cut.ub() + 1.0e-7 || lhs < cut.lb() - 1.0e-7) {
+          std::cerr << "Invalid lifting breakpoint cut for trial " << trial
+                    << ", point " << point << '\n';
+          std::abort();
+        }
+      }
+    }
+  }
+}
+#endif
 
 // Function Prototypes. Function definitions is in this file.
 void testingMessage( const char * const msg );
@@ -254,6 +321,7 @@ int main (int argc, const char *argv[])
 
 #endif
 #ifdef CGL_HAS_OSICLP
+  liftingBreakpointTest();
   {
     OsiClpSolverInterface clpSi;
     testingMessage( "Testing CglGomory with OsiClpSolverInterface\n" );

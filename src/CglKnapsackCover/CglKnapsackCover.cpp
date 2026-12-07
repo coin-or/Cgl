@@ -3245,7 +3245,9 @@ CglKnapsackCover::liftCoverCut(
   cut.reserve(nRowElem);
   // the cut coefficent for the members of the cover is 1.0
   cut.setConstant(cover.getNumElements(),cover.getIndices(),1.0);
-  
+
+  const double liftingTolerance = knapsackCapacityMargin
+    + 8.0 * DBL_EPSILON * (cover.getNumElements() + 1) * (fabs(sum) + fabs(b));
   // if f(z) is superadditive 
   int h;
   if (muMinusLambda[1] >= cover.getElements()[1]-epsilon_){
@@ -3259,7 +3261,9 @@ CglKnapsackCover::liftCoverCut(
         int found=0;
         i=2;
         while (!found && i<(cover.getNumElements()+1)){
-          if (remainder.getElements()[h] <= muMinusLambda[i]){
+          // A numerically tied item must fit at the breakpoint; otherwise
+          // rounding can increase its lifting coefficient by one.
+          if (remainder.getElements()[h] <= muMinusLambda[i] + liftingTolerance){
 #ifdef CGL_DEBUG
 	    bool e = cut.isExistingIndex(remainder.getIndices()[h]);
             assert( !e );
