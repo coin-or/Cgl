@@ -51,6 +51,7 @@
 
 // Function Prototypes. Function definitions is in this file.
 void testingMessage( const char * const msg );
+CGLLIB_EXPORT void CglKnapsackCoverFeatureUnitTest(const OsiSolverInterface *siP);
 
 // Command line parameters are directories containing data files.
 // You must specify both mpsDir and testDir, in order.
@@ -254,6 +255,10 @@ int main (int argc, const char *argv[])
 
 #endif
 #ifdef CGL_HAS_OSICLP
+  {
+    OsiClpSolverInterface clpSi;
+    CglKnapsackCoverFeatureUnitTest(&clpSi);
+  }
   {
     OsiClpSolverInterface clpSi;
     testingMessage( "Testing CglGomory with OsiClpSolverInterface\n" );

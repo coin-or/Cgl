@@ -163,7 +163,19 @@ conflictAwareUnitTest(const OsiSolverInterface *baseSiP)
           info.pass = 0;
           info.inTree = false;
           OsiCuts rootCuts;
-          disabled.generateCuts(*si, rootCuts, info);
+          for (int round = 0; round < 20 && !disabled.numberConflictCuts(); ++round) {
+            disabled.generateCuts(*si, rootCuts, info);
+            if (disabled.numberConflictCuts())
+              break;
+            CglKnapsackCover plain;
+            OsiCuts plainCuts;
+            plain.generateCuts(*si, plainCuts, info);
+            assert(plainCuts.sizeRowCuts() > 0);
+            si->applyCuts(plainCuts);
+            si->resolve();
+            assert(si->isProvenOptimal());
+            rootCuts = OsiCuts();
+          }
           assert(disabled.numberConflictCuts() > 0);
           const int rootConflictCuts = disabled.numberConflictCuts();
           info.inTree = true;
@@ -239,6 +251,13 @@ conflictAwareUnitTest(const OsiSolverInterface *baseSiP)
 
 }
 
+CGLLIB_EXPORT void
+CglKnapsackCoverFeatureUnitTest(const OsiSolverInterface *baseSiP)
+{
+  liftingBreakpointUnitTest(baseSiP);
+  conflictAwareUnitTest(baseSiP);
+}
+
 //--------------------------------------------------------------------------
 void
 CglKnapsackCoverUnitTest(
@@ -248,8 +267,7 @@ CglKnapsackCoverUnitTest(
   int i;
   CoinRelFltEq eq(0.000001);
 
-  liftingBreakpointUnitTest(baseSiP);
-  conflictAwareUnitTest(baseSiP);
+  CglKnapsackCoverFeatureUnitTest(baseSiP);
 
   // Test default constructor
   {

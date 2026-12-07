@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <limits>
 #include <stdexcept>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -38,28 +39,8 @@ struct GreedyOrder {
       return a.value > b.value;
     if (method_ == CglKnapsackCoverExperimental::WeightGreedy && a.weight != b.weight)
       return a.weight > b.weight;
-    if (a.value == b.value) {
-      if (a.value == 1.0)
-        return a.column < b.column;
-      if (a.value == 0.0 && a.weight != b.weight)
-        return a.weight > b.weight;
-      if (a.value == 0.0)
-        return a.column < b.column;
-    }
-    // On wide binary long double, even the smallest positive product is
-    // normal: (1 - value) >= 2^-digits and weight >= 2^(min_exponent-digits).
-    if (std::numeric_limits< long double >::radix == 2
-      && std::numeric_limits< double >::radix == 2
-      && std::numeric_limits< long double >::digits >= std::numeric_limits< double >::digits
-      && std::numeric_limits< long double >::min_exponent - 1
-        <= std::numeric_limits< double >::min_exponent - 2 * std::numeric_limits< double >::digits) {
-      if (a.value == 1.0)
-        return true;
-      if (b.value == 1.0)
-        return false;
-    }
-    const long double left = (1.0L - a.value) * b.weight;
-    const long double right = (1.0L - b.value) * a.weight;
+    const long double left = (1.0L - a.value) / a.weight;
+    const long double right = (1.0L - b.value) / b.weight;
     if (left != right)
       return left < right;
     return a.column < b.column;
@@ -482,25 +463,19 @@ struct FractionalOrder {
   std::vector< double > coefficients;
 };
 
-// A fractional-knapsack dual bound is safe even if the ratio sort has ties.
+// Any nonnegative price gives a dual upper bound, even if rounded ratios tie.
 static long double fractionalUpper(const std::vector< Literal > &literals,
   const std::vector< double > &alpha, long double capacity, FractionalOrder &cache)
 {
+  std::vector< long double > ratios(literals.size());
+  for (size_t i = 0; i < literals.size(); ++i)
+    if (alpha[i] > 0.0)
+      ratios[i] = static_cast< long double >(alpha[i]) / literals[i].weight;
   const auto less = [&](size_t a, size_t b) {
-    const long double left = static_cast< long double >(alpha[a]) * literals[b].weight;
-    const long double right = static_cast< long double >(alpha[b]) * literals[a].weight;
-    return left != right ? left > right : a < b;
+    return ratios[a] != ratios[b] ? ratios[a] > ratios[b] : a < b;
   };
-  // Only reuse an order when cross-products of finite doubles are exact.
-  const bool exactProducts = std::numeric_limits< long double >::radix == 2
-    && std::numeric_limits< double >::radix == 2
-    && std::numeric_limits< long double >::digits >= 2 * std::numeric_limits< double >::digits
-    && std::numeric_limits< long double >::max_exponent >= 2 * std::numeric_limits< double >::max_exponent
-    && std::numeric_limits< long double >::min_exponent
-      <= 2 * (std::numeric_limits< double >::min_exponent - std::numeric_limits< double >::digits)
-    && std::all_of(alpha.begin(), alpha.end(), [](double value) { return std::isfinite(value); });
   std::vector< size_t > &order = cache.indices;
-  if (!exactProducts || cache.coefficients.empty()) {
+  if (cache.coefficients.empty()) {
     order.clear();
     for (size_t i = 0; i < literals.size(); ++i)
       if (alpha[i] > 0.0)
@@ -514,10 +489,7 @@ static long double fractionalUpper(const std::vector< Literal > &literals,
       if (alpha[i] > 0.0 && alpha[i] != cache.coefficients[i])
         order.insert(std::lower_bound(order.begin(), order.end(), i, less), i);
   }
-  if (exactProducts)
-    cache.coefficients = alpha;
-  else
-    cache.coefficients.clear();
+  cache.coefficients = alpha;
   long double remaining = capacity;
   long double price = 0.0L;
   for (size_t i : order) {
@@ -527,6 +499,8 @@ static long double fractionalUpper(const std::vector< Literal > &literals,
     }
     remaining = upward(remaining - literals[i].weight);
   }
+  if (!std::isfinite(price))
+    return std::numeric_limits< long double >::infinity();
   long double bound = upward(price * capacity);
   for (size_t i : order) {
     const long double product = std::nextafter(price * literals[i].weight,
@@ -790,9 +764,70 @@ static bool sequentialUpDown(const std::vector< Literal > &literals,
   return true;
 }
 
+// Match OsiCuts::insertIfNotDuplicate, including its default tolerance and
+// its comparison against the stored (not re-sorted) rows.
+class CutIndex {
+public:
+  explicit CutIndex(OsiCuts &cuts)
+    : cuts_(cuts), attempts_(0), initialized_(false) {}
+
+  bool insert(OsiRowCut &cut)
+  {
+    if (!initialized_ && attempts_++ < 32)
+      return cuts_.insertIfNotDuplicate(cut);
+    if (!initialized_) {
+      for (int i = 0; i < cuts_.sizeRowCuts(); ++i)
+        buckets_[hash(cuts_.rowCut(i).row())].push_back(i);
+      initialized_ = true;
+    }
+    CoinPackedVector row = cut.row();
+    row.sortIncrIndex();
+    const size_t key = hash(row);
+    std::vector< int > &bucket = buckets_[key];
+    const CoinAbsFltEq equal(1.0e-12);
+    for (int index : bucket) {
+      const OsiRowCut &existing = cuts_.rowCut(index);
+      const CoinPackedVector &other = existing.row();
+      const int n = row.getNumElements();
+      if (other.getNumElements() != n || !equal(existing.lb(), cut.lb())
+        || !equal(existing.ub(), cut.ub()))
+        continue;
+      int i = 0;
+      for (; i < n; ++i)
+        if (row.getIndices()[i] != other.getIndices()[i]
+          || !equal(row.getElements()[i], other.getElements()[i]))
+          break;
+      if (i == n)
+        return false;
+    }
+    OsiRowCut sorted;
+    sorted.setRow(row);
+    sorted.setLb(cut.lb());
+    sorted.setUb(cut.ub());
+    sorted.setGloballyValid(cut.globallyValid());
+    sorted.setEffectiveness(cut.effectiveness());
+    bucket.push_back(cuts_.sizeRowCuts());
+    cuts_.insert(sorted);
+    return true;
+  }
+
+private:
+  static size_t hash(const CoinPackedVector &row)
+  {
+    size_t result = static_cast< size_t >(row.getNumElements());
+    for (int i = 0; i < row.getNumElements(); ++i)
+      result = result * static_cast< size_t >(16777619) + static_cast< size_t >(row.getIndices()[i]);
+    return result;
+  }
+  OsiCuts &cuts_;
+  int attempts_;
+  bool initialized_;
+  std::unordered_map< size_t, std::vector< int > > buckets_;
+};
+
 static bool emitCoverCut(const std::vector< Literal > &literals,
   const std::vector< double > &alpha, double rhs, const double *solution,
-  double primalTol, CglKnapsackCoverExperimental::Statistics &statistics, OsiCuts &cuts)
+  double primalTol, CglKnapsackCoverExperimental::Statistics &statistics, CutIndex &cutIndex)
 {
   long double cutRhs = rhs;
   double activity = 0.0;
@@ -830,7 +865,7 @@ static bool emitCoverCut(const std::vector< Literal > &literals,
   if (!std::isfinite(violation) || violation <= 10.0 * primalTol)
     return false;
   cut.setEffectiveness(violation);
-  if (!cuts.insertIfNotDuplicate(cut))
+  if (!cutIndex.insert(cut))
     return false;
   ++statistics.cuts;
   return true;
@@ -1000,7 +1035,7 @@ static bool separate(const std::vector< Literal > &rowLiterals, long double capa
   int scaleBits, int maxStates, int liftingScaleBits, int adaptiveMaxBits,
   int maxLiftingWork, int maxNewCuts, int &work,
   std::vector< std::vector< std::pair< int, bool > > > &seenCovers,
-  CglKnapsackCoverExperimental::Statistics &statistics, OsiCuts &cuts,
+  CglKnapsackCoverExperimental::Statistics &statistics, OsiCuts &cuts, CutIndex &cutIndex,
   const std::vector< Literal > *selectedCover = NULL, std::vector< CoverSeed > *seeds = NULL)
 {
   std::vector< Literal > literals(rowLiterals);
@@ -1145,7 +1180,7 @@ static bool separate(const std::vector< Literal > &rowLiterals, long double capa
       || selected == CglKnapsackCoverExperimental::GnsThenSequential)
       sequentialRefine(literals, capacity, liftingScaleBits, adaptiveMaxBits, maxLiftingWork, work,
         order, cutRhs, alpha, statistics);
-    emitCoverCut(literals, alpha, cutRhs, solution, primalTol, statistics, cuts);
+    emitCoverCut(literals, alpha, cutRhs, solution, primalTol, statistics, cutIndex);
   }
   return cuts.sizeRowCuts() > before;
 }
@@ -1341,6 +1376,7 @@ void CglKnapsackCoverExperimental::generateCuts(const OsiSolverInterface &si,
   std::vector< int > substitutedIndices;
   std::vector< double > substitutedElements;
   const int initialCuts = cuts.sizeRowCuts();
+  CutIndex cutIndex(cuts);
   const int endRow = endRow_ < 0 ? nRows : endRow_;
   for (int i = firstRow_; i < endRow && cuts.sizeRowCuts() - initialCuts < maxCuts_; ++i) {
     ++statistics_.rows;
@@ -1414,7 +1450,7 @@ void CglKnapsackCoverExperimental::generateCuts(const OsiSolverInterface &si,
             maxCutsPerRow_ - (cuts.sizeRowCuts() - initialRowCuts));
           separate(literals, capacity, solution, margin, primalTol, minimalize_, selected, liftingMethod_,
             liftingOrder_, atOnePolicy_, dpScaleBits_, dpMaxStates_, liftingScaleBits_,
-            liftingAdaptiveMaxBits_, liftingMaxWork_, available, work, seenCovers, statistics_, cuts,
+            liftingAdaptiveMaxBits_, liftingMaxWork_, available, work, seenCovers, statistics_, cuts, cutIndex,
             NULL, (additionalCoversPerSide_ || tiedCoverCombinations_) ? &seeds : NULL);
         }
         const size_t baseCovers = seenCovers.size();
@@ -1432,7 +1468,7 @@ void CglKnapsackCoverExperimental::generateCuts(const OsiSolverInterface &si,
           ++attempts;
           separate(literals, capacity, solution, margin, primalTol, false, RatioGreedy, liftingMethod_,
             liftingOrder_, atOnePolicy_, dpScaleBits_, dpMaxStates_, liftingScaleBits_,
-            liftingAdaptiveMaxBits_, liftingMaxWork_, available, extraWork, seenCovers, statistics_, cuts,
+            liftingAdaptiveMaxBits_, liftingMaxWork_, available, extraWork, seenCovers, statistics_, cuts, cutIndex,
             &candidate);
           const std::vector< Literal > &base = seeds[s].minimal;
           for (size_t a = 0; a < base.size()
@@ -1456,7 +1492,7 @@ void CglKnapsackCoverExperimental::generateCuts(const OsiSolverInterface &si,
               ++attempts;
               separate(literals, capacity, solution, margin, primalTol, false, RatioGreedy, liftingMethod_,
                 liftingOrder_, atOnePolicy_, dpScaleBits_, dpMaxStates_, liftingScaleBits_,
-                liftingAdaptiveMaxBits_, liftingMaxWork_, available, extraWork, seenCovers, statistics_, cuts,
+                liftingAdaptiveMaxBits_, liftingMaxWork_, available, extraWork, seenCovers, statistics_, cuts, cutIndex,
                 &candidate);
             }
           }
@@ -1482,7 +1518,7 @@ void CglKnapsackCoverExperimental::generateCuts(const OsiSolverInterface &si,
             separate(literals, capacity, solution, margin, primalTol, false, FractionalGreedy,
               SequentialUpDownLifting, liftingOrder_, exact ? ExactAtOne : TolerantAtOne,
               dpScaleBits_, dpMaxStates_, liftingScaleBits_, liftingAdaptiveMaxBits_,
-              liftingMaxWork_, available, reducedWork, reducedSeen, statistics_, cuts, &candidate);
+              liftingMaxWork_, available, reducedWork, reducedSeen, statistics_, cuts, cutIndex, &candidate);
           }
         }
         int tiedAttempts = 0, tiedWork = 0;
@@ -1507,7 +1543,7 @@ void CglKnapsackCoverExperimental::generateCuts(const OsiSolverInterface &si,
             separate(literals, capacity, solution, margin, primalTol, false, RatioGreedy, liftingMethod_,
               liftingOrder_, atOnePolicy_, dpScaleBits_, dpMaxStates_, liftingScaleBits_,
               liftingAdaptiveMaxBits_, liftingMaxWork_, available, tiedWork, seenCovers, statistics_,
-              cuts, &candidate);
+              cuts, cutIndex, &candidate);
           } while (tiedAttempts < tiedCoverCombinations_ && cuts.sizeRowCuts() - initialCuts < maxCuts_
             && cuts.sizeRowCuts() - initialRowCuts < maxCutsPerRow_ && nextTiedCombination(groups));
         }

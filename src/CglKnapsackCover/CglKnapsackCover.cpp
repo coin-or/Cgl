@@ -36,16 +36,6 @@
 // capacity stays elementSum-b-epsilon_ and tied items stay out of the packed set.
 static const double knapsackCapacityMargin = 1.0e-6;
 
-#ifdef CGL_KNAPSACK_AUDIT_TRACE
-static void traceKnapsackCuts(const OsiCuts &cuts, int first, int row, int attempt, const char *phase)
-{
-  for (int i = first; i < cuts.sizeRowCuts(); ++i)
-    printf("[knapsack-origin] cut=%d row=%d attempt=%d phase=%s\n", i, row, attempt, phase);
-}
-// row-derivation attempt of the current separateCanonicalKnapsack call
-static int traceAttempt = -1;
-#endif
-
 void CglKnapsackCover::generateCuts(const OsiSolverInterface& si, OsiCuts& cs,
 				    const CglTreeInfo info)
 {
@@ -557,11 +547,6 @@ void CglKnapsackCover::generateCuts(const OsiSolverInterface& si, OsiCuts& cs,
       // minimal cover greedily from fractional vars      //
       //////////////////////////////////////////////////////
       
-#ifdef CGL_KNAPSACK_AUDIT_TRACE
-      // the conflict path also separates virtual knapsacks; trace real rows only
-      traceAttempt = -1;
-      int traceFirst = cs.sizeRowCuts();
-#endif
       if (cgraph) {
         const double t0 = CoinGetTimeOfDay();
         numberConflictRowsChecked_++;
@@ -570,10 +555,6 @@ void CglKnapsackCover::generateCuts(const OsiSolverInterface& si, OsiCuts& cs,
                               longRow2, &cgTemp[0], &cgIv[0], cs);
         conflictTime_ += CoinGetTimeOfDay() - t0;
       }
-#ifdef CGL_KNAPSACK_AUDIT_TRACE
-      traceKnapsackCuts(cs, traceFirst, rowIndex, itry, "conflict-aware");
-      traceAttempt = itry;
-#endif
       separateCanonicalKnapsack(nCols, krow, b, complement, xstar, rowIndex,
                                 rowUpper[rowIndex], longRow, longRow2, cs);
 
@@ -673,15 +654,6 @@ void CglKnapsackCover::separateCanonicalKnapsack(int nCols,
     CoinPackedVector &krow, double &b, int *complement, double *xstar,
     int rowIndex, double rowub, int longRow, int longRow2, OsiCuts &cs)
 {
-#ifdef CGL_KNAPSACK_AUDIT_TRACE
-#define CGL_KNAPSACK_TRACE(phase)                                             \
-    if (traceAttempt >= 0)                                                    \
-      traceKnapsackCuts(cs, traceFirst, rowIndex, traceAttempt, phase);       \
-    traceFirst = cs.sizeRowCuts();
-    int traceFirst = cs.sizeRowCuts();
-#else
-#define CGL_KNAPSACK_TRACE(phase)
-#endif
     CoinPackedVector cover, remainder;
 
 
@@ -695,7 +667,6 @@ void CglKnapsackCover::separateCanonicalKnapsack(int nCols,
 	  return;
 	}
     }
-    CGL_KNAPSACK_TRACE("greedy-independent")
 
     //////////////////////////////////////////////////////
     // Try to generate a violated                       //
@@ -769,7 +740,6 @@ void CglKnapsackCover::separateCanonicalKnapsack(int nCols,
 				     cs);
 #endif
     }
-    CGL_KNAPSACK_TRACE("pseudo-john-ellis-updown")
 
     //////////////////////////////////////////////////////
     // Try to generate cuts using covers of unsat       //
@@ -792,7 +762,6 @@ void CglKnapsackCover::separateCanonicalKnapsack(int nCols,
                                         krow.getNumElements(), b, fracCover,
                                         atOnes, remainder, cs);
       }
-      CGL_KNAPSACK_TRACE("john-ellis-updown")
     }
 
     //////////////////////////////////////////////////////
@@ -836,8 +805,6 @@ void CglKnapsackCover::separateCanonicalKnapsack(int nCols,
 	  }
 	}
     }
-    CGL_KNAPSACK_TRACE(krow.getNumElements() <= longRow2 ? "exact-independent" : "lp-independent")
-#undef CGL_KNAPSACK_TRACE
 }
 
 //-------------------------------------------------------------------

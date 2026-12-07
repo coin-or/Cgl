@@ -763,6 +763,101 @@ static void assertSameCuts(const OsiCuts &before, const OsiCuts &after)
   }
 }
 
+static void checkExistingCutDuplicates()
+{
+  OsiClpSolverInterface si;
+  CoinPackedVector row;
+  const double point[] = { 0.6, 0.6, 0.6, 0.6 };
+  for (int j = 0; j < 4; ++j) {
+    si.addCol(0, NULL, NULL, 0.0, 1.0, 0.0);
+    si.setInteger(j);
+    row.insert(j, 4.0);
+  }
+  si.addRow(row, -si.getInfinity(), 10.0);
+  si.setColSolution(point);
+  CglKnapsackCoverExperimental generator;
+  OsiCuts generated;
+  generator.generateCuts(si, generated);
+  assert(generated.sizeRowCuts() == 1);
+  const OsiRowCut candidate = generated.rowCut(0);
+  for (int scenario = 0; scenario < 5; ++scenario) {
+    OsiRowCut existing(candidate);
+    if (scenario == 1)
+      existing.setUb(candidate.ub() + 0.5e-12);
+    if (scenario == 2)
+      existing.setUb(candidate.ub() + 2.0e-12);
+    if (scenario == 3) {
+      CoinPackedVector reversed;
+      const CoinPackedVector &source = candidate.row();
+      for (int j = source.getNumElements() - 1; j >= 0; --j)
+        reversed.insert(source.getIndices()[j], source.getElements()[j]);
+      existing.setRow(reversed);
+    }
+    if (scenario == 4) {
+      CoinPackedVector changed(candidate.row());
+      changed.getElements()[0] += 0.5e-12;
+      existing.setRow(changed);
+    }
+    OsiCuts expected;
+    expected.insert(existing);
+    OsiRowCut newCut(candidate);
+    expected.insertIfNotDuplicate(newCut);
+    OsiCuts actual;
+    actual.insert(existing);
+    generator.generateCuts(si, actual);
+    if (expected.sizeRowCuts() != actual.sizeRowCuts())
+      std::fprintf(stderr, "duplicate scenario %d: expected %d, got %d\n",
+        scenario, expected.sizeRowCuts(), actual.sizeRowCuts());
+    assertSameCuts(expected, actual);
+  }
+}
+
+static void checkIndexedCutDuplicates()
+{
+  OsiClpSolverInterface si;
+  std::vector< double > point;
+  for (int i = 0; i < 120; ++i) {
+    CoinPackedVector row;
+    for (int j = 0; j < 4; ++j) {
+      const int col = i * 4 + j;
+      si.addCol(0, NULL, NULL, 0.0, 1.0, 0.0);
+      si.setInteger(col);
+      row.insert(col, 4.0);
+      point.push_back(0.6);
+    }
+    si.addRow(row, -si.getInfinity(), 10.0);
+  }
+  si.setColSolution(point.data());
+  CglKnapsackCoverExperimental generator;
+  generator.setMaxCuts(200);
+  OsiCuts generated;
+  generator.generateCuts(si, generated);
+  assert(generated.sizeRowCuts() == 120);
+  OsiCuts expected, actual;
+  for (int i = 0; i < 120; i += 3) {
+    OsiRowCut existing(generated.rowCut(i));
+    if (i % 9 == 0)
+      existing.setUb(existing.ub() + 0.5e-12);
+    else if (i % 9 == 3)
+      existing.setUb(existing.ub() + 2.0e-12);
+    else {
+      CoinPackedVector reversed;
+      const CoinPackedVector &source = existing.row();
+      for (int j = source.getNumElements() - 1; j >= 0; --j)
+        reversed.insert(source.getIndices()[j], source.getElements()[j]);
+      existing.setRow(reversed);
+    }
+    expected.insert(existing);
+    actual.insert(existing);
+  }
+  for (int i = 0; i < generated.sizeRowCuts(); ++i) {
+    OsiRowCut candidate(generated.rowCut(i));
+    expected.insertIfNotDuplicate(candidate);
+  }
+  generator.generateCuts(si, actual);
+  assertSameCuts(expected, actual);
+}
+
 static void checkIntegralPointSkip()
 {
   typedef CglKnapsackCoverExperimental K;
@@ -963,6 +1058,8 @@ static void checkRowSizeAndAdditionalCovers()
 
 int main()
 {
+  checkExistingCutDuplicates();
+  checkIndexedCutDuplicates();
   typedef CglKnapsackCoverExperimental K;
   CglKnapsackCoverExperimental settings;
   bool rejected = false;
@@ -1040,6 +1137,8 @@ int main()
   }
   assert(rejected);
   const double inf = 1.0e20;
+  checkCase({ 3, 4, 10 }, -inf, 6, { .7, .6, 0 }, 3, 0, 0, -1,
+    true, -1, K::RatioGreedy);
   checkCase({ 2.3, 2.3, 2.3 }, -inf, 3.5, { 0.8, 0.65, 0.05 }, 3, 0, 0, true);
   checkCase({ 2.3, 2.3, -2.3 }, -inf, 1.2, { 0.8, 0.65, 0.95 }, 3, 0, 0, true);
   checkCase({ -2.3, -2.3, 2.3 }, -1.2, 10.0, { 0.8, 0.65, 0.95 }, 3, 0, 0, true);

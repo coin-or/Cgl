@@ -145,6 +145,7 @@
     <ClCompile Include="..\..\..\src\CglGMI\CglGMIParam.cpp" />
     <ClCompile Include="..\..\..\src\CglGomory\CglGomory.cpp" />
     <ClCompile Include="..\..\..\src\CglKnapsackCover\CglKnapsackCover.cpp" />
+    <ClCompile Include="..\..\..\src\CglKnapsackCover\CglKnapsackCoverExperimental.cpp" />
     <ClCompile Include="..\..\..\src\CglLandP\CglLandP.cpp" />
     <ClCompile Include="..\..\..\src\CglLandP\CglLandPMessages.cpp" />
     <ClCompile Include="..\..\..\src\CglLandP\CglLandPSimplex.cpp" />
@@ -182,6 +183,7 @@
     <ClInclude Include="..\..\..\src\CglOddHole\CglOddHole.hpp" />
     <ClInclude Include="..\..\..\src\CglImpliedClique\CglImpliedClique.hpp" />
     <ClInclude Include="..\..\..\src\CglOddWheel\CglOddWheel.hpp" />
+    <ClInclude Include="..\..\..\src\CglKnapsackCover\CglKnapsackCoverExperimental.hpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\..\..\Clp\MSVisualStudio\v17\libClp\libClp.vcxproj">
