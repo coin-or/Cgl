@@ -112,6 +112,21 @@ static void integerInformationFromModel(OsiClpSolverInterface *solver)
   }
 }
 static papiloStruct initialTry={0};
+/* preProcessNonDefault() swapped PaPILO's presolved model into the
+   caller's solver and is giving up (returning NULL). Put the original
+   model back and forget PaPILO's result, so that the caller has the
+   problem it passed in (Cbc then retries with the simple presolve), and
+   postProcess() does not postsolve. */
+static void abandonPapilo(OsiClpSolverInterface *solver)
+{
+  ClpSimplex *presolved = solver->swapModelPtr(initialTry.originalModel);
+  assert(presolved == initialTry.presolvedModel);
+  integerInformationFromModel(solver);
+  delete presolved;
+  delete static_cast< papilo::Problem< double > * >(initialTry.papiloProb);
+  delete[] initialTry.mapping;
+  memset(&initialTry, 0, sizeof(papiloStruct));
+}
 static papiloStruct papiloPresolve(ClpSimplex * inModel,
 				   bool treatAsContinuous,
 				   double timeLimit);
@@ -1866,6 +1881,10 @@ CglPreProcess::preProcessNonDefault(OsiSolverInterface &model,
       << CoinMessageEol;
     delete[] rows;
     delete[] element;
+#if CBC_USE_PAPILO
+    if (doPapiloPresolve)
+      abandonPapilo(clpSolverIn);
+#endif
     return NULL;
   } else {
     if (numberCliques) {
@@ -2349,6 +2368,10 @@ CglPreProcess::preProcessNonDefault(OsiSolverInterface &model,
   if (infeas) {
     handler_->message(CGL_INFEASIBLE, messages_)
       << CoinMessageEol;
+#if CBC_USE_PAPILO
+    if (doPapiloPresolve)
+      abandonPapilo(clpSolverIn);
+#endif
     return NULL;
   } else {
     //printf("skipping tightenPrimalBounds\n");
@@ -2494,6 +2517,10 @@ CglPreProcess::preProcessNonDefault(OsiSolverInterface &model,
     } else {
       handler_->message(CGL_UNBOUNDED, messages_) << CoinMessageEol;
     }
+#if CBC_USE_PAPILO
+    if (doPapiloPresolve)
+      abandonPapilo(clpSolverIn);
+#endif
     return NULL;
   }
   initialLpTimer.stop();
