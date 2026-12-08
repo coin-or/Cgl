@@ -26,6 +26,10 @@
 #include "CoinWarmStartBasis.hpp"
 #ifdef CGL_HAS_CLP
 #include "OsiClpSolverInterface.hpp"
+/* configure found PaPILO (coinpapilo.pc, from ThirdParty-Papilo) */
+#if defined(CGL_HAS_PAPILO) && !defined(CBC_USE_PAPILO)
+#define CBC_USE_PAPILO 1
+#endif
 #else
 #undef CBC_USE_PAPILO
 #endif

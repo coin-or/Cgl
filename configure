@@ -695,6 +695,8 @@ COIN_HAS_OSICPX_FALSE
 COIN_HAS_OSICPX_TRUE
 CGLLIB_CFLAGS_NOPC
 CGLLIB_LFLAGS_NOPC
+COIN_HAS_PAPILO_FALSE
+COIN_HAS_PAPILO_TRUE
 COIN_HAS_OSICLP_FALSE
 COIN_HAS_OSICLP_TRUE
 COIN_HAS_CLP_FALSE
@@ -885,6 +887,9 @@ with_clp_cflags
 with_osiclp
 with_osiclp_lflags
 with_osiclp_cflags
+with_papilo
+with_papilo_lflags
+with_papilo_cflags
 with_osicpx
 with_osicpx_lflags
 with_osicpx_cflags
@@ -1627,6 +1632,16 @@ Optional Packages:
   --with-osiclp-lflags    Linker flags for OsiClp appropriate for your
                           environment. (Most often, -l specs for libraries.)
   --with-osiclp-cflags    Compiler flags for OsiClp appropriate for your
+                          environment. (Most often, -I specs for header file
+                          directories.)
+  --without-papilo        Do not use Papilo. If an argument is given to
+                          --with-papilo, then 'yes' is equivalent
+                          to --with-papilo, 'no' is equivalent to
+                          --without-papilo and any other argument is applied
+                          as for --with-papilo-lflags.
+  --with-papilo-lflags    Linker flags for Papilo appropriate for your
+                          environment. (Most often, -l specs for libraries.)
+  --with-papilo-cflags    Compiler flags for Papilo appropriate for your
                           environment. (Most often, -I specs for header file
                           directories.)
   --without-osicpx        Do not use OsiCpx. If an argument is given to
@@ -20525,6 +20540,256 @@ printf "%s\n" "#define CGL_HAS_OSICLP 1" >>confdefs.h
   fi
 
 
+# PaPILO can be used as a presolver by CglPreProcess (Cbc's -preprocess papilo
+# and its variants). Get it from ThirdParty-Papilo. The code in CglPreProcess
+# also needs Clp, so without Clp PaPILO is not used.
+
+
+
+
+
+
+
+  { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for package Papilo" >&5
+printf %s "checking for package Papilo... " >&6; }
+
+
+
+
+
+  coin_has_papilo=noInfo
+  if test x"$COIN_SKIP_PROJECTS" != x ; then
+    for pkg in `echo $COIN_SKIP_PROJECTS | tr '[:upper:]' '[:lower:]'` ; do
+      if test "$pkg" = "papilo" ; then
+        coin_has_papilo=skipping
+      fi
+    done
+  fi
+
+
+  if test "$coin_has_papilo" != skipping ; then
+
+
+
+
+# Check whether --with-papilo was given.
+if test ${with_papilo+y}
+then :
+  withval=$with_papilo;
+fi
+
+
+
+# Check whether --with-papilo-lflags was given.
+if test ${with_papilo_lflags+y}
+then :
+  withval=$with_papilo_lflags;
+fi
+
+
+
+# Check whether --with-papilo-cflags was given.
+if test ${with_papilo_cflags+y}
+then :
+  withval=$with_papilo_cflags;
+fi
+
+
+
+
+
+
+
+
+
+
+
+
+  coin_has_papilo=requested
+
+  papilo_lflags=
+  papilo_cflags=
+  papilo_data=
+  papilo_pcfiles="coinpapilo"
+
+
+  withval="$with_papilo"
+  if test -n "$withval" ; then
+    case "$withval" in
+      no )
+        coin_has_papilo=skipping
+        papilo_failmode='command line'
+        ;;
+      yes )
+        coin_has_papilo=requested
+        papilo_failmode=''
+        ;;
+      build )
+        coin_has_papilo=requested
+        papilo_build=yes
+        papilo_failmode=''
+        ;;
+      * )
+        coin_has_papilo=requested
+        papilo_failmode=''
+        papilo_lflags="$withval"
+        papilo_pcfiles=''
+        ;;
+    esac
+  else
+    if test -n "$with_papilo_lflags" ||
+       test -n "$with_papilo_cflags" ||
+       test -n "$with_papilo_data" ; then
+      coin_has_papilo=requested
+      papilo_failmode=''
+      papilo_pcfiles=''
+    fi
+  fi
+
+
+  if test "$coin_has_papilo" != skipping ; then
+       withval="$with_papilo_lflags"
+       if test -n "$withval" ; then
+         case "$withval" in
+           build | no | yes )
+             as_fn_error $? "\"$withval\" is not useful here; please specify link flags appropriate for your environment." "$LINENO" 5
+             ;;
+           * )
+             coin_has_papilo=yes
+             papilo_lflags="$withval"
+             papilo_pcfiles=''
+             ;;
+         esac
+       fi
+
+       withval="$with_papilo_cflags"
+       if test -n "$withval" ; then
+         case "$withval" in
+           build | no | yes )
+             as_fn_error $? "\"$withval\" is not useful here; please specify compile flags appropriate for your environment." "$LINENO" 5
+             ;;
+           * )
+             coin_has_papilo=yes
+             papilo_cflags="$withval"
+             papilo_pcfiles=''
+             ;;
+         esac
+       fi
+     fi
+
+
+
+
+
+  if test $coin_has_papilo = requested ; then
+    if test -n "$PKG_CONFIG" ; then
+      if test x"$papilo_build" = xyes ; then
+        pcfile="coin$papilo_pcfiles"
+
+
+
+  if test -n "$PKG_CONFIG" ; then
+    if PKG_CONFIG_PATH="$COIN_PKG_CONFIG_PATH" $PKG_CONFIG --exists "$pcfile" ; then
+      PAPILO_VERSIONS=`PKG_CONFIG_PATH="$COIN_PKG_CONFIG_PATH" $PKG_CONFIG --modversion "$pcfile" 2>/dev/null | tr '\n' ' '`
+      coin_has_papilo=yes
+    else
+      PAPILO_PKG_ERRORS=`PKG_CONFIG_PATH="$COIN_PKG_CONFIG_PATH" $PKG_CONFIG $pkg_short_errors --errors-to-stdout --print-errors "$pcfile"`
+      coin_has_papilo=no
+    fi
+  else
+    as_fn_error $? "\"Cannot check for existence of module papilo without pkgconf\"" "$LINENO" 5
+  fi
+
+      fi
+      if ! test $coin_has_papilo = yes ; then
+        pcfile="$papilo_pcfiles"
+
+
+
+  if test -n "$PKG_CONFIG" ; then
+    if PKG_CONFIG_PATH="$COIN_PKG_CONFIG_PATH" $PKG_CONFIG --exists "$pcfile" ; then
+      PAPILO_VERSIONS=`PKG_CONFIG_PATH="$COIN_PKG_CONFIG_PATH" $PKG_CONFIG --modversion "$pcfile" 2>/dev/null | tr '\n' ' '`
+      coin_has_papilo=yes
+    else
+      PAPILO_PKG_ERRORS=`PKG_CONFIG_PATH="$COIN_PKG_CONFIG_PATH" $PKG_CONFIG $pkg_short_errors --errors-to-stdout --print-errors "$pcfile"`
+      coin_has_papilo=no
+    fi
+  else
+    as_fn_error $? "\"Cannot check for existence of module papilo without pkgconf\"" "$LINENO" 5
+  fi
+
+      fi
+      if test $coin_has_papilo = yes ; then
+        papilo_data=`PKG_CONFIG_PATH="$COIN_PKG_CONFIG_PATH" $PKG_CONFIG --variable=datadir "$pcfile" 2>/dev/null`
+        papilo_pcfiles="$pcfile"
+      fi
+    else
+      { printf "%s\n" "$as_me:${as_lineno-$LINENO}: WARNING: Check for papilo via pkg-config could not be performed as there is no pkg-config available. Consider installing pkg-config or provide appropriate values for --with-papilo-lflags and --with-papilo-cflags." >&5
+printf "%s\n" "$as_me: WARNING: Check for papilo via pkg-config could not be performed as there is no pkg-config available. Consider installing pkg-config or provide appropriate values for --with-papilo-lflags and --with-papilo-cflags." >&2;}
+      coin_has_papilo=no
+    fi
+  fi
+
+
+  if test "$BUILDTOOLS_DEBUG" = 1 ; then
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: FIND_PRIM_PKG result for papilo: \"$coin_has_papilo\"" >&5
+printf "%s\n" "$as_me: FIND_PRIM_PKG result for papilo: \"$coin_has_papilo\"" >&6;}
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: Collected values for package 'papilo'" >&5
+printf "%s\n" "$as_me: Collected values for package 'papilo'" >&6;}
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: papilo_lflags is \"$papilo_lflags\"" >&5
+printf "%s\n" "$as_me: papilo_lflags is \"$papilo_lflags\"" >&6;}
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: papilo_cflags is \"$papilo_cflags\"" >&5
+printf "%s\n" "$as_me: papilo_cflags is \"$papilo_cflags\"" >&6;}
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: papilo_data is \"$papilo_data\"" >&5
+printf "%s\n" "$as_me: papilo_data is \"$papilo_data\"" >&6;}
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: papilo_pcfiles is \"$papilo_pcfiles\"" >&5
+printf "%s\n" "$as_me: papilo_pcfiles is \"$papilo_pcfiles\"" >&6;}
+  fi
+
+
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: $coin_has_papilo" >&5
+printf "%s\n" "$coin_has_papilo" >&6; }
+  else
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: $coin_has_papilo (COIN_SKIP_PROJECTS)" >&5
+printf "%s\n" "$coin_has_papilo (COIN_SKIP_PROJECTS)" >&6; }
+  fi
+
+
+  if test "$coin_has_papilo" != yes ; then
+    coin_has_papilo=no
+  fi
+
+
+   if test $coin_has_papilo = yes; then
+  COIN_HAS_PAPILO_TRUE=
+  COIN_HAS_PAPILO_FALSE='#'
+else
+  COIN_HAS_PAPILO_TRUE='#'
+  COIN_HAS_PAPILO_FALSE=
+fi
+
+
+
+  if test $coin_has_papilo = yes ; then
+
+printf "%s\n" "#define CGL_HAS_PAPILO 1" >>confdefs.h
+
+
+
+
+  fi
+
+if test $coin_has_papilo = yes ; then
+  if test $coin_has_clp = yes ; then
+    CGLLIB_PCFILES="$papilo_pcfiles $CGLLIB_PCFILES"
+    CGLLIB_LFLAGS="$papilo_lflags $CGLLIB_LFLAGS"
+    CGLLIB_CFLAGS="$papilo_cflags $CGLLIB_CFLAGS"
+  else
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: WARNING: PaPILO is available, but CglPreProcess can use it only with Clp, so it is not used." >&5
+printf "%s\n" "$as_me: WARNING: PaPILO is available, but CglPreProcess can use it only with Clp, so it is not used." >&2;}
+  fi
+fi
+
 # Finalize libs and cflags for building CglLib components, then add one
 # last component to access header files in CglCommon. This should be absolute
 # from top_srcdir so it works for both the individual cut generators and the
@@ -23180,6 +23445,10 @@ Usually this means the macro was only invoked conditionally." "$LINENO" 5
 fi
 if test -z "${COIN_HAS_OSICLP_TRUE}" && test -z "${COIN_HAS_OSICLP_FALSE}"; then
   as_fn_error $? "conditional \"COIN_HAS_OSICLP\" was never defined.
+Usually this means the macro was only invoked conditionally." "$LINENO" 5
+fi
+if test -z "${COIN_HAS_PAPILO_TRUE}" && test -z "${COIN_HAS_PAPILO_FALSE}"; then
+  as_fn_error $? "conditional \"COIN_HAS_PAPILO\" was never defined.
 Usually this means the macro was only invoked conditionally." "$LINENO" 5
 fi
 if test -z "${COIN_HAS_OSICPX_TRUE}" && test -z "${COIN_HAS_OSICPX_FALSE}"; then

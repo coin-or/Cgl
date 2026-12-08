@@ -93,6 +93,20 @@ fi
 AC_COIN_CHK_PKG(Clp,[CglLib CglUnitTest],[clp])
 AC_COIN_CHK_PKG(OsiClp,[CglLib CglUnitTest],[osi-clp])
 
+# PaPILO can be used as a presolver by CglPreProcess (Cbc's -preprocess papilo
+# and its variants). Get it from ThirdParty-Papilo. The code in CglPreProcess
+# also needs Clp, so without Clp PaPILO is not used.
+AC_COIN_CHK_PKG(Papilo,,[coinpapilo])
+if test $coin_has_papilo = yes ; then
+  if test $coin_has_clp = yes ; then
+    CGLLIB_PCFILES="$papilo_pcfiles $CGLLIB_PCFILES"
+    CGLLIB_LFLAGS="$papilo_lflags $CGLLIB_LFLAGS"
+    CGLLIB_CFLAGS="$papilo_cflags $CGLLIB_CFLAGS"
+  else
+    AC_MSG_WARN([PaPILO is available, but CglPreProcess can use it only with Clp, so it is not used.])
+  fi
+fi
+
 # Finalize libs and cflags for building CglLib components, then add one
 # last component to access header files in CglCommon. This should be absolute
 # from top_srcdir so it works for both the individual cut generators and the
