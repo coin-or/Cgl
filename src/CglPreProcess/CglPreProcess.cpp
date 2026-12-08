@@ -9546,7 +9546,10 @@ static ClpSimplex *postSolvedModel(papiloStruct papilo)
       statusP = papilo::VarBasisStatus::ON_UPPER; // maybe wrong way round
     solution.rowBasisStatus.push_back(statusP);
   }
-  solution.basisAvailabe = true;
+  // Only the primal solution is postsolved (kPrimal), so PaPILO does not
+  // size the basis of solutionOut; with basisAvailabe it would still write
+  // into it when it undoes a column fixed at an infinite bound.
+  solution.basisAvailabe = false;
   solution.type = papilo::SolutionType::kPrimal;
   ClpSimplex *inModel = papilo.originalModel;
   int numberColumns2 = inModel->numberColumns();
@@ -9555,7 +9558,7 @@ static ClpSimplex *postSolvedModel(papiloStruct papilo)
   papilo::Postsolve<double> postsolve(msg,presolveResult.postsolve.getNum());
   papilo::Solution<double> solutionOut;
   solutionOut.type = papilo::SolutionType::kPrimal;
-  solutionOut.basisAvailabe = true;
+  solutionOut.basisAvailabe = false;
   postsolve.undo(solution,solutionOut,presolveResult.postsolve);
   // just fix
   double * cLower = inModel->columnLower();
