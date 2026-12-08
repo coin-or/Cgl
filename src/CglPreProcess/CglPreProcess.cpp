@@ -925,8 +925,10 @@ CglPreProcess::preProcessNonDefault(OsiSolverInterface &model,
     makeEquality = -2;
   bool doPapiloPresolve = (initialTry.presolveType&1)!=0;
   if (clpSolverIn && doPapiloPresolve) {
+    // timeLimit_ is the time preprocessing may take; getCurrentCPUTime()
+    // is the time of day
     initialTry = papiloPresolve(clpSolverIn->getModelPtr(),false,
-				timeLimit_-ppstart);
+				timeLimit_-(getCurrentCPUTime()-ppstart));
     initialTry.presolveType &= ~1;
     char generalPrint[100];
     sprintf(generalPrint,
@@ -3528,7 +3530,8 @@ CglPreProcess::preProcessNonDefault(OsiSolverInterface &model,
     OsiClpSolverInterface * clpSolverOut =
       getClpSolver(returnModel);
     ClpSimplex * simplexOut = clpSolverOut->getModelPtr();
-    initialTry = papiloPresolve(simplexOut,false,timeLimit_-ppstart2);
+    initialTry = papiloPresolve(simplexOut,false,
+				timeLimit_-(ppstart2-ppstart));
     initialTry.presolveType &= ~2;
     initialTry.presolveType |= 8;
     initialTry.beforePapiloEnd = clpSolverOut;
@@ -3539,14 +3542,14 @@ CglPreProcess::preProcessNonDefault(OsiSolverInterface &model,
     handler_->message(CGL_GENERAL, messages_)
       << generalPrint
       << CoinMessageEol;
-    if (initialTry.returnCode<0 && getCurrentCPUTime()<timeLimit_) {
+    if (initialTry.returnCode<0 && getCurrentCPUTime()-ppstart<timeLimit_) {
       // infeasible
       sprintf(generalPrint,"papilo says infeasible");
       handler_->message(CGL_GENERAL, messages_)
 	<< generalPrint
 	<< CoinMessageEol;
       return NULL;
-    } else if (initialTry.returnCode==0) {
+    } else if (initialTry.returnCode<=0) {
       memset(&initialTry,0,sizeof(papiloStruct));// no change
       handler_->message(CGL_GENERAL, messages_)
 	<< "papilo did not reduce size of problem"
