@@ -3590,6 +3590,12 @@ CglPreProcess::preProcessNonDefault(OsiSolverInterface &model,
       }
       initialTry.originalModel = clpSolverOut->swapModelPtr(initialTry.presolvedModel);
       initialTry.beforePapiloEnd = returnModel;
+      // original indices computed before (e.g. for the column names) do not
+      // include PaPILO's mapping: compute them again when asked
+      delete[] originalColumn_;
+      originalColumn_ = NULL;
+      delete[] originalRow_;
+      originalRow_ = NULL;
     }
   }
 #endif
@@ -7676,7 +7682,9 @@ void CglPreProcess::createOriginalIndices()
     for (int i = nRows; i < nRowsOut; i++)
       originalRow_[i] = -1;
 #if CBC_USE_PAPILO
-    if (this==initialTry.preProcess) {
+    // with PaPILO at the end, this can be called (e.g. to keep the column
+    // names) before PaPILO has presolved: then there is no mapping yet
+    if (this==initialTry.preProcess && initialTry.presolvedModel) {
       int *mapping = initialTry.mapping;
       int n2=initialTry.presolvedModel->numberColumns();
       if ((initialTry.presolveType&64)!=0) {
@@ -7698,7 +7706,7 @@ void CglPreProcess::createOriginalIndices()
 	delete [] orig2;
       }
     }
-    if (this!=initialTry.preProcess)
+    if (this!=initialTry.preProcess || !initialTry.presolvedModel)
 #endif
     std::sort(originalColumn_, originalColumn_ + nColumns);
   } else {
