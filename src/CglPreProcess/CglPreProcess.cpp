@@ -4524,8 +4524,11 @@ void CglPreProcess::postProcess(OsiSolverInterface &modelIn, int deleteStuff)
       initialTry.preProcess = NULL;
       OsiClpSolverInterface * presolvedSolver =
 	getClpSolver(modelM);
-      delete initialTry.presolvedModel;
-      initialTry.presolvedModel = presolvedSolver->getModelPtr();
+      // modelM may hold PaPILO's model itself: do not delete it then
+      ClpSimplex * presolvedModel = presolvedSolver->getModelPtr();
+      if (initialTry.presolvedModel != presolvedModel)
+	delete initialTry.presolvedModel;
+      initialTry.presolvedModel = presolvedModel;
       ClpSimplex * original = postSolvedModel(initialTry);
       OsiClpSolverInterface * originalSolver = 
 	getClpSolver(initialTry.beforePapiloEnd);
@@ -4540,6 +4543,9 @@ void CglPreProcess::postProcess(OsiSolverInterface &modelIn, int deleteStuff)
 	}
       }
       ClpSimplex * simplex = originalSolver->swapModelPtr(original);
+      // if that was PaPILO's model, nothing else holds it now
+      if (simplex == presolvedModel)
+	delete simplex;
     }
 #endif
     // See if SC variables
@@ -5103,8 +5109,15 @@ void CglPreProcess::postProcess(OsiSolverInterface &modelIn, int deleteStuff)
       initialTry.preProcess = NULL;
       OsiClpSolverInterface * presolvedSolver =
 	getClpSolver(modelM);
-      delete initialTry.presolvedModel;
-      initialTry.presolvedModel = presolvedSolver->getModelPtr();
+      /* modelM may hold PaPILO's model itself: when preprocessNonDefault()
+	 gave up after PaPILO had presolved, the caller's solver kept
+	 PaPILO's model, and Cbc's retry with the simple presolve
+	 (numberPasses 99) uses that solver as startModel_. Do not delete
+	 the model modelM uses then. */
+      ClpSimplex * presolvedModel = presolvedSolver->getModelPtr();
+      if (initialTry.presolvedModel != presolvedModel)
+	delete initialTry.presolvedModel;
+      initialTry.presolvedModel = presolvedModel;
       ClpSimplex * original = postSolvedModel(initialTry);
       OsiClpSolverInterface * originalSolver =
 	getClpSolver(originalModel_);
@@ -5117,7 +5130,9 @@ void CglPreProcess::postProcess(OsiSolverInterface &modelIn, int deleteStuff)
 	  originalSolver->setIntegerType(i,0);
       }      
       ClpSimplex * simplex = originalSolver->swapModelPtr(original);
-      //delete simplex;
+      // if that was PaPILO's model, nothing else holds it now
+      if (simplex == presolvedModel)
+	delete simplex;
     }
 #endif
     // should be back to startModel_;
@@ -9535,7 +9550,7 @@ static ClpSimplex *postSolvedModel(papiloStruct papilo)
   int numberColumns2 = inModel->numberColumns();
   int numberRows2 = inModel->numberRows();
   const papilo::Message msg{};
-  papilo::Postsolve postsolve(msg,presolveResult.postsolve.getNum());
+  papilo::Postsolve<double> postsolve(msg,presolveResult.postsolve.getNum());
   papilo::Solution<double> solutionOut;
   solutionOut.type = papilo::SolutionType::kPrimal;
   solutionOut.basisAvailabe = true;
