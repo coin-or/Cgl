@@ -103,7 +103,34 @@ typedef struct {
   int presolveType; // 1 beginning, 2 end ? 3 both //
   int numberThreads;
 } papiloStruct;
+// Sets the solver's integer information from the model it holds
+static void integerInformationFromModel(OsiClpSolverInterface *solver)
+{
+  const ClpSimplex *simplex = solver->getModelPtr();
+  int numberColumns = simplex->numberColumns();
+  for (int i = 0; i < numberColumns; i++) {
+    if (simplex->isInteger(i))
+      solver->setInteger(i);
+    else
+      solver->setContinuous(i);
+  }
+}
 static papiloStruct initialTry={0};
+/* preProcessNonDefault() swapped PaPILO's presolved model into the
+   caller's solver and is giving up (returning NULL). Put the original
+   model back and forget PaPILO's result, so that the caller has the
+   problem it passed in (Cbc then retries with the simple presolve), and
+   postProcess() does not postsolve. */
+static void abandonPapilo(OsiClpSolverInterface *solver)
+{
+  ClpSimplex *presolved = solver->swapModelPtr(initialTry.originalModel);
+  assert(presolved == initialTry.presolvedModel);
+  integerInformationFromModel(solver);
+  delete presolved;
+  delete static_cast< papilo::Problem< double > * >(initialTry.papiloProb);
+  delete[] initialTry.mapping;
+  memset(&initialTry, 0, sizeof(papiloStruct));
+}
 static papiloStruct papiloPresolve(ClpSimplex * inModel,
 				   bool treatAsContinuous,
 				   double timeLimit);
@@ -958,12 +985,21 @@ CglPreProcess::preProcessNonDefault(OsiSolverInterface &model,
       ClpSimplex * presolved = initialTry.presolvedModel;
       int numberColumns2 = presolved->numberColumns();
       assert (numberColumns2<=clpSolverIn->getNumCols());
+      /* setIntegerType() also marks the columns of the model the solver
+	 holds, which is still the original one, with the presolved
+	 model's types: keep the original's markers */
+      ClpSimplex * original = clpSolverIn->getModelPtr();
+      char * originalInteger =
+	CoinCopyOfArray(original->integerInformation(),
+			original->numberColumns());
       for (int i=0;i<numberColumns2;i++) {
 	if (presolved->isInteger(i))
 	  clpSolverIn->setIntegerType(i,1);
 	else
 	  clpSolverIn->setIntegerType(i,0);
-      }      
+      }
+      original->copyInIntegerInformation(originalInteger);
+      delete [] originalInteger;
       initialTry.originalModel = clpSolverIn->swapModelPtr(initialTry.presolvedModel);
       if (makeEquality==-2)
 	makeEquality = 1; // don't do below
@@ -1849,6 +1885,10 @@ CglPreProcess::preProcessNonDefault(OsiSolverInterface &model,
       << CoinMessageEol;
     delete[] rows;
     delete[] element;
+#if CBC_USE_PAPILO
+    if (doPapiloPresolve)
+      abandonPapilo(clpSolverIn);
+#endif
     return NULL;
   } else {
     if (numberCliques) {
@@ -2332,6 +2372,10 @@ CglPreProcess::preProcessNonDefault(OsiSolverInterface &model,
   if (infeas) {
     handler_->message(CGL_INFEASIBLE, messages_)
       << CoinMessageEol;
+#if CBC_USE_PAPILO
+    if (doPapiloPresolve)
+      abandonPapilo(clpSolverIn);
+#endif
     return NULL;
   } else {
     //printf("skipping tightenPrimalBounds\n");
@@ -2477,6 +2521,10 @@ CglPreProcess::preProcessNonDefault(OsiSolverInterface &model,
     } else {
       handler_->message(CGL_UNBOUNDED, messages_) << CoinMessageEol;
     }
+#if CBC_USE_PAPILO
+    if (doPapiloPresolve)
+      abandonPapilo(clpSolverIn);
+#endif
     return NULL;
   }
   initialLpTimer.stop();
@@ -3525,8 +3573,9 @@ CglPreProcess::preProcessNonDefault(OsiSolverInterface &model,
   delete [] scBound;
 #if CBC_USE_PAPILO
   if (doPapiloPresolve) {
-    // put back
+    // put back, with the solver's integer information
     clpSolverIn->swapModelPtr(initialTry.originalModel);
+    integerInformationFromModel(clpSolverIn);
   }
   // may be better to do at end ??
   if (clpSolverIn && (keepPapilo.presolveType&2) !=0 && returnModel) {
