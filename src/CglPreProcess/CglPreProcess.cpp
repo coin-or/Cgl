@@ -9373,11 +9373,11 @@ static papiloStruct papiloPresolve(ClpSimplex * inModel,
       if (cLower[i]<-1.0e100)
 	flag |= static_cast<unsigned int>(papilo::ColFlag::kLbInf);
       else if (cLower[i]<-1.0e20)
-	flag = static_cast<unsigned int>(papilo::ColFlag::kLbHuge);
+	flag |= static_cast<unsigned int>(papilo::ColFlag::kLbHuge);
       if (cUpper[i]>1.0e100)
 	flag |= static_cast<unsigned int>(papilo::ColFlag::kUbInf);
       else if (cUpper[i]>1.0e20)
-	flag = static_cast<unsigned int>(papilo::ColFlag::kUbHuge);
+	flag |= static_cast<unsigned int>(papilo::ColFlag::kUbHuge);
       //if (cLower[i] == cUpper[i])
       //flag |= static_cast<unsigned int>(papilo::ColFlag::kFixed);
       cflags[i] = static_cast<papilo::ColFlag>(flag);
@@ -9460,8 +9460,10 @@ static papiloStruct papiloPresolve(ClpSimplex * inModel,
     double * obj = cUpper+numberColumns2;
     const papilo::Vec<double> obj2p = obj2.coefficients;
     for (int i=0;i<numberColumns2;i++) {
-      cLower[i] = lower2[i];
-      cUpper[i] = upper2[i];
+      // the value of an infinite bound means nothing (it can be 0)
+      const papilo::ColFlags & cflag = papiloProb->getColFlags()[i];
+      cLower[i] = cflag.test(papilo::ColFlag::kLbInf) ? -COIN_DBL_MAX : lower2[i];
+      cUpper[i] = cflag.test(papilo::ColFlag::kUbInf) ? COIN_DBL_MAX : upper2[i];
       assert (!papiloProb->getColFlags()[i].test( papilo::ColFlag::kFixed ));
       obj[i] = obj2p[i];
     }
@@ -9475,9 +9477,9 @@ static papiloStruct papiloPresolve(ClpSimplex * inModel,
       rUpper[i] = upper2[i];
       if (papiloProb->getRowFlags()[i].test( papilo::RowFlag::kLhsInf ))
 	rLower[i] = -COIN_DBL_MAX;
-      else if (papiloProb->getRowFlags()[i].test( papilo::RowFlag::kRhsInf ))
+      if (papiloProb->getRowFlags()[i].test( papilo::RowFlag::kRhsInf ))
 	rUpper[i] = COIN_DBL_MAX;
-      else if (papiloProb->getRowFlags()[i].test( papilo::RowFlag::kEquation ))
+      if (papiloProb->getRowFlags()[i].test( papilo::RowFlag::kEquation ))
 	assert (rLower[i] == rUpper[i]);
       // what do kIntegral (and kRedundant) mean
     }
