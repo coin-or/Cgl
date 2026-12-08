@@ -4528,8 +4528,11 @@ void CglPreProcess::postProcess(OsiSolverInterface &modelIn, int deleteStuff)
       initialTry.preProcess = NULL;
       OsiClpSolverInterface * presolvedSolver =
 	getClpSolver(modelM);
-      delete initialTry.presolvedModel;
-      initialTry.presolvedModel = presolvedSolver->getModelPtr();
+      // modelM may hold PaPILO's model itself: do not delete it then
+      ClpSimplex * presolvedModel = presolvedSolver->getModelPtr();
+      if (initialTry.presolvedModel != presolvedModel)
+	delete initialTry.presolvedModel;
+      initialTry.presolvedModel = presolvedModel;
       ClpSimplex * original = postSolvedModel(initialTry);
       OsiClpSolverInterface * originalSolver = 
 	getClpSolver(initialTry.beforePapiloEnd);
@@ -4544,6 +4547,9 @@ void CglPreProcess::postProcess(OsiSolverInterface &modelIn, int deleteStuff)
 	}
       }
       ClpSimplex * simplex = originalSolver->swapModelPtr(original);
+      // if that was PaPILO's model, nothing else holds it now
+      if (simplex == presolvedModel)
+	delete simplex;
     }
 #endif
     // See if SC variables
@@ -5107,8 +5113,15 @@ void CglPreProcess::postProcess(OsiSolverInterface &modelIn, int deleteStuff)
       initialTry.preProcess = NULL;
       OsiClpSolverInterface * presolvedSolver =
 	getClpSolver(modelM);
-      delete initialTry.presolvedModel;
-      initialTry.presolvedModel = presolvedSolver->getModelPtr();
+      /* modelM may hold PaPILO's model itself: when preprocessNonDefault()
+	 gave up after PaPILO had presolved, the caller's solver kept
+	 PaPILO's model, and Cbc's retry with the simple presolve
+	 (numberPasses 99) uses that solver as startModel_. Do not delete
+	 the model modelM uses then. */
+      ClpSimplex * presolvedModel = presolvedSolver->getModelPtr();
+      if (initialTry.presolvedModel != presolvedModel)
+	delete initialTry.presolvedModel;
+      initialTry.presolvedModel = presolvedModel;
       ClpSimplex * original = postSolvedModel(initialTry);
       OsiClpSolverInterface * originalSolver =
 	getClpSolver(originalModel_);
@@ -5121,7 +5134,9 @@ void CglPreProcess::postProcess(OsiSolverInterface &modelIn, int deleteStuff)
 	  originalSolver->setIntegerType(i,0);
       }      
       ClpSimplex * simplex = originalSolver->swapModelPtr(original);
-      //delete simplex;
+      // if that was PaPILO's model, nothing else holds it now
+      if (simplex == presolvedModel)
+	delete simplex;
     }
 #endif
     // should be back to startModel_;
@@ -9362,11 +9377,11 @@ static papiloStruct papiloPresolve(ClpSimplex * inModel,
       if (cLower[i]<-1.0e100)
 	flag |= static_cast<unsigned int>(papilo::ColFlag::kLbInf);
       else if (cLower[i]<-1.0e20)
-	flag = static_cast<unsigned int>(papilo::ColFlag::kLbHuge);
+	flag |= static_cast<unsigned int>(papilo::ColFlag::kLbHuge);
       if (cUpper[i]>1.0e100)
 	flag |= static_cast<unsigned int>(papilo::ColFlag::kUbInf);
       else if (cUpper[i]>1.0e20)
-	flag = static_cast<unsigned int>(papilo::ColFlag::kUbHuge);
+	flag |= static_cast<unsigned int>(papilo::ColFlag::kUbHuge);
       //if (cLower[i] == cUpper[i])
       //flag |= static_cast<unsigned int>(papilo::ColFlag::kFixed);
       cflags[i] = static_cast<papilo::ColFlag>(flag);
@@ -9449,8 +9464,10 @@ static papiloStruct papiloPresolve(ClpSimplex * inModel,
     double * obj = cUpper+numberColumns2;
     const papilo::Vec<double> obj2p = obj2.coefficients;
     for (int i=0;i<numberColumns2;i++) {
-      cLower[i] = lower2[i];
-      cUpper[i] = upper2[i];
+      // the value of an infinite bound means nothing (it can be 0)
+      const papilo::ColFlags & cflag = papiloProb->getColFlags()[i];
+      cLower[i] = cflag.test(papilo::ColFlag::kLbInf) ? -COIN_DBL_MAX : lower2[i];
+      cUpper[i] = cflag.test(papilo::ColFlag::kUbInf) ? COIN_DBL_MAX : upper2[i];
       assert (!papiloProb->getColFlags()[i].test( papilo::ColFlag::kFixed ));
       obj[i] = obj2p[i];
     }
@@ -9464,9 +9481,9 @@ static papiloStruct papiloPresolve(ClpSimplex * inModel,
       rUpper[i] = upper2[i];
       if (papiloProb->getRowFlags()[i].test( papilo::RowFlag::kLhsInf ))
 	rLower[i] = -COIN_DBL_MAX;
-      else if (papiloProb->getRowFlags()[i].test( papilo::RowFlag::kRhsInf ))
+      if (papiloProb->getRowFlags()[i].test( papilo::RowFlag::kRhsInf ))
 	rUpper[i] = COIN_DBL_MAX;
-      else if (papiloProb->getRowFlags()[i].test( papilo::RowFlag::kEquation ))
+      if (papiloProb->getRowFlags()[i].test( papilo::RowFlag::kEquation ))
 	assert (rLower[i] == rUpper[i]);
       // what do kIntegral (and kRedundant) mean
     }
@@ -9533,16 +9550,19 @@ static ClpSimplex *postSolvedModel(papiloStruct papilo)
       statusP = papilo::VarBasisStatus::ON_UPPER; // maybe wrong way round
     solution.rowBasisStatus.push_back(statusP);
   }
-  solution.basisAvailabe = true;
+  // Only the primal solution is postsolved (kPrimal), so PaPILO does not
+  // size the basis of solutionOut; with basisAvailabe it would still write
+  // into it when it undoes a column fixed at an infinite bound.
+  solution.basisAvailabe = false;
   solution.type = papilo::SolutionType::kPrimal;
   ClpSimplex *inModel = papilo.originalModel;
   int numberColumns2 = inModel->numberColumns();
   int numberRows2 = inModel->numberRows();
   const papilo::Message msg{};
-  papilo::Postsolve postsolve(msg,presolveResult.postsolve.getNum());
+  papilo::Postsolve<double> postsolve(msg,presolveResult.postsolve.getNum());
   papilo::Solution<double> solutionOut;
   solutionOut.type = papilo::SolutionType::kPrimal;
-  solutionOut.basisAvailabe = true;
+  solutionOut.basisAvailabe = false;
   postsolve.undo(solution,solutionOut,presolveResult.postsolve);
   // just fix
   double * cLower = inModel->columnLower();
