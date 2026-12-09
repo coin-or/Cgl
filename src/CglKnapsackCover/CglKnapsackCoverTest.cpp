@@ -59,6 +59,23 @@ CglKnapsackCoverUnitTest(
     assert (x[6]==0);
   }
 
+  // test exactSolveKnapsack with fractional profits (Cgl #49): the optimum
+  // takes items 0, 1, 4 and 5 (weight 6.9, profit 17.5); a bound rounded down
+  // to an integer stopped the search at items 0, 1 and 2 (profit 17)
+  {
+    CglKnapsackCover kccg;
+    const int n=6;
+    double c=7.0;
+    double p[n] = {10.0, 5.0, 2.0, 2.0, 1.4, 1.1};
+    double w[n] = {2.0, 2.0, 2.0, 2.0, 1.5, 1.4};
+    double z;
+    int x[n];
+    int exactsol = kccg.exactSolveKnapsack(n, c, p, w, z, x);
+    assert(exactsol==1);
+    assert(eq(z, 17.5));
+    assert(x[0]==1 && x[1]==1 && x[2]==0 && x[3]==0 && x[4]==1 && x[5]==1);
+  }
+
   /*
   // Testcase /u/rlh/osl2/mps/scOneInt.mps
   // Model has 3 continous, 2 binary, and 1 general
@@ -144,6 +161,8 @@ CglKnapsackCoverUnitTest(
     // test deriveAKnapsack
     int rind = ( siP->getRowSense()[0] == 'N' ) ? 1 : 0;
     const CoinShallowPackedVector reqdBySunCC = siP->getMatrixByRow()->getVector(rind) ;
+    // deriveAKnapsack starts from the rhs passed in b, as generateCuts does
+    b = siP->getRowUpper()[rind];
     int deriveaknap = kccg.deriveAKnapsack(*siP, cs, krow,b,complement,xstar,rind,reqdBySunCC);
     assert(deriveaknap ==1);
     assert(complement[0]==0);
@@ -154,7 +173,7 @@ CglKnapsackCoverUnitTest(
     CoinPackedVector r;
     r.setVector(3,inx,el);
     assert (krow == r);
-    //assert (b == 183.0); ????? but x1 and x2 at 1 is valid 
+    assert (b == 183.0);
     
     // test findGreedyCover 
     CoinPackedVector cover,remainder;
@@ -246,6 +265,7 @@ CglKnapsackCoverUnitTest(
 
     rind++;
     const CoinShallowPackedVector reqdBySunCC2 = siP->getMatrixByRow()->getVector(rind) ;
+    b = siP->getRowLower()[rind];
     deriveaknap = kccg.deriveAKnapsack(*siP,cuts,krow,b,complement,xstar,rind,reqdBySunCC2);
     assert(deriveaknap==0);
     
@@ -254,6 +274,7 @@ CglKnapsackCoverUnitTest(
       complement[i]=0;
     }
     const CoinShallowPackedVector reqdBySunCC3 = siP->getMatrixByRow()->getVector(2) ;
+    b = siP->getRowLower()[2];
     deriveaknap = kccg.deriveAKnapsack(*siP,cuts,krow,b,complement,xstar,2,
 				       reqdBySunCC3);
     assert(deriveaknap == 0);
@@ -406,6 +427,7 @@ CglKnapsackCoverUnitTest(
       int row = ( siP->getRowSense()[0] == 'N' ) ? 1 : 0;
       // transform row into canonical knapsack form
       const CoinShallowPackedVector reqdBySunCC = siP->getMatrixByRow()->getVector(row) ;
+      b = siP->getRowUpper()[row];
       if (kccg.deriveAKnapsack(*siP, cuts, krow, b, complement, xstar, row,reqdBySunCC)){
         CoinPackedVector cover, remainder;  
         // apply greedy logic to detect violated minimal cover inequalities
