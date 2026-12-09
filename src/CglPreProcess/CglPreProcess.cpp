@@ -5464,7 +5464,33 @@ void CglPreProcess::postProcess(OsiSolverInterface &modelIn, int deleteStuff)
 #endif
   if (!skippedInitialSolve) {
     CglPhaseTimer timer(stats_, CglPreProcessStats::PostFinalLp);
-    originalModel_->initialSolve();
+    if (numberColumnsFinal >= 10000) {
+      /* On a large model, solve the LP with the integer variables fixed by
+	 the dual simplex method with presolve, from an all-slack basis. The
+	 primal simplex method without presolve from the postsolved basis
+	 took 225 to 265 seconds (91,000 to 93,000 iterations) on MIPLIB's
+	 supportcase7 (138,844 columns, 466 of them fixed) and left continuous
+	 variables 1.4e-6 outside their bounds, where this takes under a
+	 second. If this does not end optimal, solve as before. */
+      CoinWarmStart *postsolvedBasis = originalModel_->getWarmStart();
+      CoinWarmStart *empty = originalModel_->getEmptyWarmStart();
+      originalModel_->setWarmStart(empty);
+      delete empty;
+      originalModel_->setHintParam(OsiDoDualInInitial, true, OsiHintTry);
+      originalModel_->setHintParam(OsiDoPresolveInInitial, true, OsiHintTry);
+      originalModel_->initialSolve();
+      originalModel_->setHintParam(OsiDoPresolveInInitial, false, OsiHintTry);
+      originalModel_->setHintParam(OsiDoDualInInitial, false, OsiHintTry);
+      if (!originalModel_->isProvenOptimal()) {
+	numberIterationsPost_ += originalModel_->getIterationCount();
+	if (postsolvedBasis)
+	  originalModel_->setWarmStart(postsolvedBasis);
+	originalModel_->initialSolve();
+      }
+      delete postsolvedBasis;
+    } else {
+      originalModel_->initialSolve();
+    }
   }
   numberIterationsPost_ += originalModel_->getIterationCount();
   //printf("Time without basis %g seconds, %d iterations\n",CoinCpuTime()-time1,originalModel_->getIterationCount());
