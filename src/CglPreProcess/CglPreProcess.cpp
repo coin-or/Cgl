@@ -5466,16 +5466,16 @@ void CglPreProcess::postProcess(OsiSolverInterface &modelIn, int deleteStuff)
     CglPhaseTimer timer(stats_, CglPreProcessStats::PostFinalLp);
     if (numberColumnsFinal >= 10000) {
       /* On a large model, solve the LP with the integer variables fixed by
-	 the dual simplex method with presolve, from an all-slack basis. The
-	 primal simplex method without presolve from the postsolved basis
-	 took 225 to 265 seconds (91,000 to 93,000 iterations) on MIPLIB's
+	 the dual simplex method with presolve, from the postsolved basis.
+	 The primal simplex method without presolve from that basis took 225
+	 to 330 seconds (91,000 to 93,000 iterations) on MIPLIB's
 	 supportcase7 (138,844 columns, 466 of them fixed) and left continuous
 	 variables 1.4e-6 outside their bounds, where this takes under a
-	 second. If this does not end optimal, solve as before. */
+	 second. Keep the basis: from an all-slack basis, the same solve
+	 takes 7 to 12 seconds on MIPLIB's dano3_3 and dano3_5, against 0.1
+	 to 3 seconds from the postsolved basis. If this does not end
+	 optimal, solve as before. */
       CoinWarmStart *postsolvedBasis = originalModel_->getWarmStart();
-      CoinWarmStart *empty = originalModel_->getEmptyWarmStart();
-      originalModel_->setWarmStart(empty);
-      delete empty;
       originalModel_->setHintParam(OsiDoDualInInitial, true, OsiHintTry);
       originalModel_->setHintParam(OsiDoPresolveInInitial, true, OsiHintTry);
       originalModel_->initialSolve();
