@@ -1807,7 +1807,14 @@ CglMixedIntegerRounding2::cMirSeparation(
   }
   cutLen=n;
   violation -= cutRHS;
-  violation /= sqrt(normCut);
+  // With no coefficient left the cut reads 0 <= cutRHS: dividing by its
+  // zero norm would make it infinitely violated when cutRHS < 0, though a
+  // valid cut can't be (the LP point satisfies the rows). It comes from
+  // lost precision, e.g. a column complemented at a huge finite bound.
+  if (normCut > 0.0)
+    violation /= sqrt(normCut);
+  else
+    violation = 0.0;
 
   if ( violation > TOLERANCE_ ) {
     // cutCoef is still unpacked
