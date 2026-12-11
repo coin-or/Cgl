@@ -42,6 +42,9 @@
 /* Define to 1 if OsiXpr is available. */
 #undef CGL_HAS_OSIXPR
 
+/* Define to 1 if Papilo is available. */
+#undef CGL_HAS_PAPILO
+
 /* Define to 1 if Sample is available. */
 #undef CGL_HAS_SAMPLE
 

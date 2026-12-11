@@ -2,6 +2,7 @@
 // Corporation and others.  All Rights Reserved.
 // This code is licensed under the terms of the Eclipse Public License (EPL).
 /** @file 012cut.c Definition file for C coded 0-1/2 separator */
+#include "CoinError.hpp"
 #include "CoinFinite.hpp"
 #include "CoinTime.hpp"
 #include "Cgl012cut.hpp"
@@ -10,6 +11,7 @@
 #include <cstdint>
 #include <climits>
 #include <cmath>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -602,11 +604,13 @@ void print_double_vect(char *s,const double *v,int n)
   printf("\n");
 }
 #endif
+/* alloc_error: an allocation failed. Throw, so that a program using Cgl can
+   handle it; exiting here ended the whole program (Cgl #123). */
 void alloc_error(char *s)
 {
-  printf("\n Warning: Not enough memory to allocate %s\n",s);
-  printf("\n Cannot proceed with 0-1/2 cut separation\n");
-  exit(FALSE);
+  throw CoinError(std::string("Not enough memory to allocate ") + s
+      + ", cannot proceed with 0-1/2 cut separation",
+    "alloc_error", "Cgl012Cut");
 }
 
 /* double2int: compute the integer equivalent of a double */
@@ -2253,14 +2257,18 @@ short int Cgl012Cut::best_cut(
         return(FALSE);
       }
       if ( mod2(ccoef[j]) == ODD ) {
+	/* should not happen: drop the cut rather than exit (Cgl #123) */
 	printf("!!! Error 2 in weakening a cut !!!\n");
-	exit(0);
+	free_info_weak(info_odd_weak);
+	return(FALSE);
       }
       if ( ccoef[j] != 0 ) ccoef[j] /= 2;
     }
     if ( mod2(*crhs) == EVEN ) {
+      /* should not happen: drop the cut rather than exit (Cgl #123) */
       printf("!!! Error 1 in weakening a cut !!!\n");
-      exit(0);
+      free_info_weak(info_odd_weak);
+      return(FALSE);
     }
     *crhs = (*crhs - 1) / 2;
     free_info_weak(info_odd_weak);

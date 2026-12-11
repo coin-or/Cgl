@@ -1518,7 +1518,7 @@ CglKnapsackCover::findLPMostViolatedMinCover(
   //    (sum j in R) x_j <= |R|-1
   
   // This problem is itself a (min version of the) knapsack problem
-  // but with a unsightly strict inequalty.
+  // but with a unsightly strict inequality.
   
   // To transform transform it into a max version, 
   // complement the z's, z_j=1-y_j.
@@ -1733,7 +1733,7 @@ CglKnapsackCover::findExactMostViolatedMinCover(
   //      (sum j in R) x_j <= |R|-1
 
   //    This is the min version of the knapsack problem.
-  //    (note that strict inequalty...bleck)
+  //    (note that strict inequality...bleck)
 
   //    To obtain the max version, complement the z's, z_j=1-y_j and 
   //    adjust the constraint.
@@ -3830,7 +3830,7 @@ CglKnapsackCover::gubifyCut(CoinPackedVector & cut)
 //
 // Reference: Martello and Toth, Knapsack Problems, Wiley, 1990, p30-31.
 //
-// ToDo: Implement a dynamic programming appraoch for case
+// ToDo: Implement a dynamic programming approach for case
 //       of knapsacks with integral coefficients
 //-------------------------------------------------------------------
 int
@@ -3879,6 +3879,19 @@ CglKnapsackCover::exactSolveKnapsack(
     w[ii]=ww[ii-1];
   }
 
+  // The bound in step 2 rounds down the profit of the item that only partly
+  // fits, as in Martello and Toth. That is valid only when every profit is an
+  // integer. The cover separation (findExactMostViolatedMinCover) passes
+  // fractional profits 1 - x*, and there the rounded bound can prune the
+  // optimum, so round only when all profits are integers (Cgl #49).
+  bool integerProfits = true;
+  for (ii=1; ii<n+1; ii++){
+    if (p[ii] != floor(p[ii])) {
+      integerProfits = false;
+      break;
+    }
+  }
+
   // 1. initialize 
   double zhat = 0.0;
   z = 0.0;
@@ -3906,7 +3919,8 @@ CglKnapsackCover::exactSolveKnapsack(
     // r = ii at this point 
     wSemiSum -= w[ii];
     pSemiSum -= p[ii];
-    double u = pSemiSum + floor((chat - wSemiSum)*p[ii]/w[ii]);
+    double partialProfit = (chat - wSemiSum)*p[ii]/w[ii];
+    double u = pSemiSum + (integerProfits ? floor(partialProfit) : partialProfit);
     
     // "if (z >= zhat + u) goto 5: backtrack;"
     if (!(z >= zhat + u)) {

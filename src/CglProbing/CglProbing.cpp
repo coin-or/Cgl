@@ -210,6 +210,7 @@ public:
         OsiRowCut2 *newCutPtr = new OsiRowCut2(whichRow);
         newCutPtr->setLb(newLb);
         newCutPtr->setUb(newUb);
+        newCutPtr->setEffectiveness(cut.effectiveness());
         newCutPtr->setRow(std::move(cut.mutableRow()));
         rowCut_[numberCuts_++] = newCutPtr;
         return 0;
@@ -249,9 +250,10 @@ public:
         }
       }
     } else {
-      // just best
+      // just best: keep the nRows_ most effective cuts, cuts that
+      // strengthen a row first
       double *effectiveness = new double[numberCuts_];
-      int iCut = 0;
+      int *sequence = new int[numberCuts_];
       for (i = 0; i < numberCuts_; i++) {
         double value = -rowCut_[i]->effectiveness();
         if (whichRow) {
@@ -259,24 +261,27 @@ public:
           if (iRow >= 0)
             value -= 1.0e10;
         }
-        effectiveness[iCut++] = value;
+        effectiveness[i] = value;
+        sequence[i] = i;
       }
-      std::sort(effectiveness, effectiveness + numberCuts_);
-      double threshold = -1.0e20;
-      if (iCut > nRows_)
-        threshold = effectiveness[nRows_];
+      CoinSort_2(effectiveness, effectiveness + numberCuts_, sequence);
+      char *keep = new char[numberCuts_];
+      memset(keep, 0, numberCuts_);
+      for (i = 0; i < nRows_ && i < numberCuts_; i++)
+        keep[sequence[i]] = 1;
       for (i = 0; i < numberCuts_; i++) {
-        if (rowCut_[i]->effectiveness() > threshold) {
+        if (keep[i]) {
           cs.insert(*rowCut_[i]);
           if (whichRow) {
             int iRow = rowCut_[i]->whichRow();
             if (iRow >= 0 && !whichRow[iRow])
               whichRow[iRow] = cs.rowCutPtr(numberCuts);
-            ;
           }
           numberCuts++;
         }
       }
+      delete[] keep;
+      delete[] sequence;
       delete[] effectiveness;
     }
     for (i = 0; i < numberCuts_; i++) {
@@ -409,11 +414,11 @@ int CglProbing::tighten(double *colLower, double *colUpper,
           for (k = krs; k < krs2; ++k) {
             double value = rowElements[k];
             int j = column[k];
-            if (colUpper[j] < 1.0e12)
+            if (colUpper[j] < 1.0e10)
               dmaxdown += colUpper[j] * value;
             else
               ++iflagl;
-            if (colLower[j] > -1.0e12)
+            if (colLower[j] > -1.0e10)
               dmaxup += colLower[j] * value;
             else
               ++iflagu;
@@ -421,11 +426,11 @@ int CglProbing::tighten(double *colLower, double *colUpper,
           for (k = krs2; k < kre; ++k) {
             double value = rowElements[k];
             int j = column[k];
-            if (colUpper[j] < 1.0e12)
+            if (colUpper[j] < 1.0e10)
               dmaxup += colUpper[j] * value;
             else
               ++iflagu;
-            if (colLower[j] > -1.0e12)
+            if (colLower[j] > -1.0e10)
               dmaxdown += colLower[j] * value;
             else
               ++iflagl;
@@ -473,11 +478,11 @@ int CglProbing::tighten(double *colLower, double *colUpper,
         for (k = krs; k < krs2; ++k) {
           double value = rowElements[k];
           int j = column[k];
-          if (colUpper[j] < 1.0e12)
+          if (colUpper[j] < 1.0e10)
             dmaxdown += colUpper[j] * value;
           else
             ++iflagl;
-          if (colLower[j] > -1.0e12)
+          if (colLower[j] > -1.0e10)
             dmaxup += colLower[j] * value;
           else
             ++iflagu;
@@ -485,11 +490,11 @@ int CglProbing::tighten(double *colLower, double *colUpper,
         for (k = krs2; k < kre; ++k) {
           double value = rowElements[k];
           int j = column[k];
-          if (colUpper[j] < 1.0e12)
+          if (colUpper[j] < 1.0e10)
             dmaxup += colUpper[j] * value;
           else
             ++iflagu;
-          if (colLower[j] > -1.0e12)
+          if (colLower[j] > -1.0e10)
             dmaxdown += colLower[j] * value;
           else
             ++iflagl;
@@ -533,7 +538,7 @@ int CglProbing::tighten(double *colLower, double *colUpper,
               double value = rowElements[k];
               j = column[k];
               if (value > 0.0) {
-                if (colUpper[j] < 1.0e12) {
+                if (colUpper[j] < 1.0e10) {
                   dbound = colUpper[j] + (rowLower[i] - dmaxup) / value;
                   if (dbound > colLower[j] + 1.0e-8) {
                     /* we can tighten the lower bound */
@@ -575,7 +580,7 @@ int CglProbing::tighten(double *colLower, double *colUpper,
                   }
                 }
               } else {
-                if (colLower[j] > -1.0e12) {
+                if (colLower[j] > -1.0e10) {
                   dbound = colLower[j] + (rowLower[i] - dmaxup) / value;
                   if (dbound < colUpper[j] - 1.0e-8) {
                     colUpper[j] = dbound;
@@ -613,7 +618,7 @@ int CglProbing::tighten(double *colLower, double *colUpper,
               double value = rowElements[k];
               j = column[k];
               if (value < 0.0) {
-                if (colUpper[j] < 1.0e12) {
+                if (colUpper[j] < 1.0e10) {
                   dbound = colUpper[j] + (rowUpper[i] - dmaxdown) / value;
                   if (dbound > colLower[j] + 1.0e-8) {
                     colLower[j] = dbound;
@@ -640,7 +645,7 @@ int CglProbing::tighten(double *colLower, double *colUpper,
                   }
                 }
               } else {
-                if (colLower[j] > -1.0e12) {
+                if (colLower[j] > -1.0e10) {
                   dbound = colLower[j] + (rowUpper[i] - dmaxdown) / value;
                   if (dbound < colUpper[j] - 1.0e-8) {
                     colUpper[j] = dbound;
@@ -739,20 +744,20 @@ int CglProbing::tighten(double *colLower, double *colUpper,
             double value = rowElements[k];
             j = column[k];
             if (value > 0.0) {
-              if (colUpper[j] < 1.0e12)
+              if (colUpper[j] < 1.0e10)
                 dmaxup += colUpper[j] * value;
               else
                 ++iflagu;
-              if (colLower[j] > -1.0e12)
+              if (colLower[j] > -1.0e10)
                 dmaxdown += colLower[j] * value;
               else
                 ++iflagl;
             } else if (value < 0.0) {
-              if (colUpper[j] < 1.0e12)
+              if (colUpper[j] < 1.0e10)
                 dmaxdown += colUpper[j] * value;
               else
                 ++iflagl;
-              if (colLower[j] > -1.0e12)
+              if (colLower[j] > -1.0e10)
                 dmaxup += colLower[j] * value;
               else
                 ++iflagu;
@@ -776,26 +781,26 @@ int CglProbing::tighten(double *colLower, double *colUpper,
             bool oneFixes = oneFixesInCliqueEntry(cliqueRow_[k + bias]);
             if (iClique >= numberColumns_ || colUpper[j] == colLower[j]) {
               if (value > 0.0) {
-                if (colUpper[j] >= 1.0e12) {
+                if (colUpper[j] >= 1.0e10) {
                   dmaxup = 1e31;
                   ++iflagu;
                 } else {
                   dmaxup += colUpper[j] * value;
                 }
-                if (colLower[j] <= -1.0e12) {
+                if (colLower[j] <= -1.0e10) {
                   dmaxdown = -1e31;
                   ++iflagl;
                 } else {
                   dmaxdown += colLower[j] * value;
                 }
               } else if (value < 0.0) {
-                if (colUpper[j] >= 1.0e12) {
+                if (colUpper[j] >= 1.0e10) {
                   dmaxdown = -1e31;
                   ++iflagl;
                 } else {
                   dmaxdown += colUpper[j] * value;
                 }
-                if (colLower[j] <= -1.0e12) {
+                if (colLower[j] <= -1.0e10) {
                   dmaxup = 1e31;
                   ++iflagu;
                 } else {
@@ -893,7 +898,7 @@ int CglProbing::tighten(double *colLower, double *colUpper,
                 double value = rowElements[k];
                 j = column[k];
                 if (value > 0.0) {
-                  if (colUpper[j] < 1.0e12) {
+                  if (colUpper[j] < 1.0e10) {
                     dbound = colUpper[j] + (rowLower[i] - dmaxup) / value;
                     if (dbound > colLower[j] + 1.0e-8) {
                       /* we can tighten the lower bound */
@@ -925,7 +930,7 @@ int CglProbing::tighten(double *colLower, double *colUpper,
                     }
                   }
                 } else {
-                  if (colLower[j] > -1.0e12) {
+                  if (colLower[j] > -1.0e10) {
                     dbound = colLower[j] + (rowLower[i] - dmaxup) / value;
                     if (dbound < colUpper[j] - 1.0e-8) {
                       colUpper[j] = dbound;
@@ -952,7 +957,7 @@ int CglProbing::tighten(double *colLower, double *colUpper,
                 double value = rowElements[k];
                 j = column[k];
                 if (value < 0.0) {
-                  if (colUpper[j] < 1.0e12) {
+                  if (colUpper[j] < 1.0e10) {
                     dbound = colUpper[j] + (rowUpper[i] - dmaxdown) / value;
                     if (dbound > colLower[j] + 1.0e-8) {
                       colLower[j] = dbound;
@@ -968,7 +973,7 @@ int CglProbing::tighten(double *colLower, double *colUpper,
                     }
                   }
                 } else {
-                  if (colLower[j] > -1.0e12) {
+                  if (colLower[j] > -1.0e10) {
                     dbound = colLower[j] + (rowUpper[i] - dmaxdown) / value;
                     if (dbound < colUpper[j] - 1.0e-8) {
                       colUpper[j] = dbound;
@@ -997,7 +1002,7 @@ int CglProbing::tighten(double *colLower, double *colUpper,
                 // bool oneFixes = (cliqueRow_[k+bias].oneFixes!=0);
                 if (iClique >= numberColumns_) {
                   if (value > 0.0) {
-                    if (colUpper[j] < 1.0e12) {
+                    if (colUpper[j] < 1.0e10) {
                       dbound = colUpper[j] + (rowLower[i] - dmaxup) / value;
                       if (dbound > colLower[j] + 1.0e-8) {
                         /* we can tighten the lower bound */
@@ -1043,7 +1048,7 @@ int CglProbing::tighten(double *colLower, double *colUpper,
                       }
                     }
                   } else {
-                    if (colLower[j] > -1.0e12) {
+                    if (colLower[j] > -1.0e10) {
                       dbound = colLower[j] + (rowLower[i] - dmaxup) / value;
                       if (dbound < colUpper[j] - 1.0e-8) {
                         colUpper[j] = dbound;
@@ -1115,7 +1120,7 @@ int CglProbing::tighten(double *colLower, double *colUpper,
                 // bool oneFixes = (cliqueRow_[k+bias].oneFixes!=0);
                 if (iClique >= numberColumns_) {
                   if (value < 0.0) {
-                    if (colUpper[j] < 1.0e12) {
+                    if (colUpper[j] < 1.0e10) {
                       dbound = colUpper[j] + (rowUpper[i] - dmaxdown) / value;
                       if (dbound > colLower[j] + 1.0e-8) {
                         colLower[j] = dbound;
@@ -1145,7 +1150,7 @@ int CglProbing::tighten(double *colLower, double *colUpper,
                       }
                     }
                   } else {
-                    if (colLower[j] > -1.0e12) {
+                    if (colLower[j] > -1.0e10) {
                       dbound = colLower[j] + (rowUpper[i] - dmaxdown) / value;
                       if (dbound < colUpper[j] - 1.0e-8) {
                         colUpper[j] = dbound;
@@ -1269,20 +1274,20 @@ void CglProbing::tighten2(double *colLower, double *colUpper,
         double value = rowElements[k];
         j = column[k];
         if (value > 0.0) {
-          if (colUpper[j] < 1.0e12)
+          if (colUpper[j] < 1.0e10)
             dmaxup += colUpper[j] * value;
           else
             ++iflagu;
-          if (colLower[j] > -1.0e12)
+          if (colLower[j] > -1.0e10)
             dmaxdown += colLower[j] * value;
           else
             ++iflagl;
         } else if (value < 0.0) {
-          if (colUpper[j] < 1.0e12)
+          if (colUpper[j] < 1.0e10)
             dmaxdown += colUpper[j] * value;
           else
             ++iflagl;
-          if (colLower[j] > -1.0e12)
+          if (colLower[j] > -1.0e10)
             dmaxup += colLower[j] * value;
           else
             ++iflagu;
@@ -2273,11 +2278,11 @@ int CglProbing::gutsOfGenerateCuts(const OsiSolverInterface &si,
           for (CoinBigIndex k = krs; k < krs2; ++k) {
             double value = rowElements[k];
             int jj = column[k];
-            if (colUpper[jj] < 1.0e12)
+            if (colUpper[jj] < 1.0e10)
               dmaxdown += colUpper[jj] * value;
             else
               ++iflagl;
-            if (colLower[jj] > -1.0e12)
+            if (colLower[jj] > -1.0e10)
               dmaxup += colLower[jj] * value;
             else
               ++iflagu;
@@ -2285,11 +2290,11 @@ int CglProbing::gutsOfGenerateCuts(const OsiSolverInterface &si,
           for (CoinBigIndex k = krs2; k < kre; ++k) {
             double value = rowElements[k];
             int jj = column[k];
-            if (colUpper[jj] < 1.0e12)
+            if (colUpper[jj] < 1.0e10)
               dmaxup += colUpper[jj] * value;
             else
               ++iflagu;
-            if (colLower[jj] > -1.0e12)
+            if (colLower[jj] > -1.0e10)
               dmaxdown += colLower[jj] * value;
             else
               ++iflagl;
@@ -4156,20 +4161,20 @@ int CglProbing::probe(const OsiSolverInterface &si,
               double value = rowElements[k];
               j = column[k];
               if (value > 0.0) {
-                if (colUpper[j] < 1.0e12)
+                if (colUpper[j] < 1.0e10)
                   dmaxup += colUpper[j] * value;
                 else
                   ++iflagu;
-                if (colLower[j] > -1.0e12)
+                if (colLower[j] > -1.0e10)
                   dmaxdown += colLower[j] * value;
                 else
                   ++iflagl;
               } else if (value < 0.0) {
-                if (colUpper[j] < 1.0e12)
+                if (colUpper[j] < 1.0e10)
                   dmaxdown += colUpper[j] * value;
                 else
                   ++iflagl;
-                if (colLower[j] > -1.0e12)
+                if (colLower[j] > -1.0e10)
                   dmaxup += colLower[j] * value;
                 else
                   ++iflagu;
