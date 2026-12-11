@@ -12,11 +12,15 @@
 
 #include "CoinPragma.hpp"
 #include "CoinHelperFunctions.hpp"
+#include "CoinTime.hpp"
 #include "CglKnapsackCover.hpp"
 #include "CoinPackedVector.hpp"
 #include "CoinSort.hpp"
 #include "CoinPackedMatrix.hpp"
 #include "OsiRowCutDebugger.hpp"
+#include "CoinConflictGraph.hpp"
+#include <vector>
+#include <algorithm>
 //#define GUBCOVER 1
 //#define PRINT_DEBUG
 //#define CGL_DEBUG 1
@@ -255,6 +259,20 @@ void CglKnapsackCover::generateCuts(const OsiSolverInterface& si, OsiCuts& cs,
       if (!possible||numberBinary+numberContinuous>maxInKnapsack_)
 	vub[rowIndex]=-2;      // no point looking at this row
     }
+  }
+  const CoinConflictGraph *cgraph = NULL;
+  if (conflictMode_ && (!info.inTree || conflictTreeEnabled())) {
+    cgraph = si.getCGraph();
+    // maxDegree() <= 1: only the complement edges, nothing to group
+    if (cgraph && (cgraph->size() != 2 * static_cast< size_t >(nCols) || cgraph->maxDegree() <= 1))
+      cgraph = NULL;
+  }
+  // scratch for CoinConflictGraph::conflictingNodes (cgIv stays all zero)
+  std::vector< size_t > cgTemp;
+  std::vector< char > cgIv;
+  if (cgraph) {
+    cgTemp.resize(cgraph->size());
+    cgIv.assign(cgraph->size(), 0);
   }
   // Main loop
   int numCheck = 0;
@@ -529,199 +547,17 @@ void CglKnapsackCover::generateCuts(const OsiSolverInterface& si, OsiCuts& cs,
       // minimal cover greedily from fractional vars      //
       //////////////////////////////////////////////////////
       
-      CoinPackedVector cover, remainder;  
-      
-      
-      if (findGreedyCover(rowIndex, krow, b, xstar, cover, remainder) == 1){
-	
-	// Lift cover inequality and add to cut set 
-	if (!liftAndUncomplementAndAdd(rowUpper[rowIndex], krow, b,
-				       complement, rowIndex, cover, 
-				       remainder, cs)) {
-	  // Reset local data and continue to the next iteration 
-	  // of the rowIndex-loop
-	  // I am not sure this is needed but I am just being careful
-	  for(k=0; k<krow.getNumElements(); k++) {
-	    if (complement[krow.getIndices()[k]]){
-	      xstar[krow.getIndices()[k]]= 1.0-xstar[krow.getIndices()[k]];
-	      complement[krow.getIndices()[k]]=0;        
-	    }
-	  }
-	  krow.setVector(0,NULL,NULL);
-	  continue;
-	}  
+      if (cgraph) {
+        const double t0 = CoinGetTimeOfDay();
+        numberConflictRowsChecked_++;
+        separateConflictAware(cgraph, nCols, krow, b, complement, xstar,
+                              colsol, rowIndex, rowUpper[rowIndex], longRow,
+                              longRow2, &cgTemp[0], &cgIv[0], cs);
+        conflictTime_ += CoinGetTimeOfDay() - t0;
       }
-      
-      
-      //////////////////////////////////////////////////////
-      // Try to generate a violated                       //
-      // minimal cover using pseudo John and Ellis logic  //
-      //////////////////////////////////////////////////////
-      
-      // Reset the cover and remainder
-      cover.setVector(0,NULL,NULL);
-      remainder.setVector(0,NULL,NULL);
-      
-      if (findPseudoJohnAndEllisCover(rowIndex, krow, b,
-				      xstar, cover, remainder) == 1){
-	int n = krow.getNumElements();
-	bool possible = (n<=longRow);
-	if (possible) {
-	  // Calculate the sum of the knapsack coefficients of the cover variables 
-	  double sum = cover.sum();
+      separateCanonicalKnapsack(nCols, krow, b, complement, xstar, rowIndex,
+                                rowUpper[rowIndex], longRow, longRow2, cs);
 
-	  // Define lambda to be the "cover excess". 
-	  // By definition, lambda > 0. If this is not the case, something's screwy. Exit gracefully.
-	  double lambda = sum-b;
-	  if (lambda < epsilon_) {
-#ifdef CGL_DEBUG
-	    if (lambda < -epsilon_) {
-	      printf("lambda < epsilon....aborting. \n");
-	      std::cout << "lambda " << lambda << " epsilon " << epsilon_ << std::endl;
-	      abort();
-	    } else {
-#endif
-	      possible=false;
-#ifdef CGL_DEBUG
-	    }
-#endif
-	  }
-	}
-	if (possible) {
-	  CoinPackedVector atOnes;
-	  CoinPackedVector fracCover; // different than cover
-	  int nInCover = cover.getNumElements();
-	  const int * ind = cover.getIndices();
-	  const double * elsIn = cover.getElements();
-	  for (int i=0;i<nInCover;i++) {
-	    int iColumn = ind[i];
-	    double value = elsIn[i];
-	    if (xstar[iColumn]<1.0)
-	      fracCover.insert(iColumn,value);
-	    else
-	      atOnes.insert(iColumn,value);
-	  }
-          liftUpDownAndUncomplementAndAdd(nCols, xstar, complement, rowIndex,
-                                          n, b, fracCover,
-                                          atOnes, remainder, cs);
-#if 0
-	} else {
-	  // (Sequence Independent) Lift cover inequality and add to cut set 
-	  if (!liftAndUncomplementAndAdd(rowUpper[rowIndex], krow, b,
-				       complement, rowIndex, cover, 
-				       remainder, cs)) {
-	    // Reset local data and continue to the next iteration 
-	    // of the rowIndex-loop
-	    // I am not sure this is needed but I am just being careful
-	    for(k=0; k<krow.getNumElements(); k++) {
-	      if (complement[krow.getIndices()[k]]){
-		xstar[krow.getIndices()[k]]= 1.0-xstar[krow.getIndices()[k]];
-		complement[krow.getIndices()[k]]=0;        
-	      }
-	    }
-	    krow.setVector(0,NULL,NULL);
-	    continue;
-	  }
-#endif  
-	}
-	
-	// Skip experiment for now...
-#if 0
-	// experimenting here...
-	// (Sequence Dependent) Lift cover inequality and add to cut set
-	seqLiftAndUncomplementAndAdd(nCols, xstar, complement, rowIndex,
-				     krow.getNumElements(), b, cover, remainder,
-				     cs);
-#endif 
-      }  
-      
-      
-      
-      //////////////////////////////////////////////////////
-      // Try to generate cuts using covers of unsat       //
-      // vars on reduced krows with John and Ellis logic  //
-      //////////////////////////////////////////////////////
-      CoinPackedVector atOnes;
-      CoinPackedVector fracCover; // different than cover
-      
-      // reset the remainder
-      remainder.setVector(0,NULL,NULL);
-      
-      if (expensiveCuts_||krow.getNumElements()<=longRow) {
-        if (findJohnAndEllisCover(rowIndex, krow, b,
-                                  xstar, fracCover, atOnes, remainder) == 1){
-          
-          // experimenting here...
-          // Sequence Dependent Lifting up on remainders and lifting down on the
-          // atOnes 
-          liftUpDownAndUncomplementAndAdd(nCols, xstar, complement, rowIndex,
-                                          krow.getNumElements(), b, fracCover,
-                                          atOnes, remainder, cs);
-        }
-      }
-      
-      //////////////////////////////////////////////////////
-      // Try to generate a violated                       //
-      // minimal cover by considering the                 //
-      // most violated cover problem                      //
-      //////////////////////////////////////////////////////
-      
-      
-      // reset cover and remainder
-      cover.setVector(0,NULL,NULL);
-      remainder.setVector(0,NULL,NULL);
-      
-      // if the size of the krow is "small", 
-      //    use an exact algorithm to find the most violated (minimal) cover, 
-      // else, 
-      //    use an lp-relaxation to find the most violated (minimal) cover.
-      if(krow.getNumElements()<=longRow2){
-	if (findExactMostViolatedMinCover(nCols, rowIndex, krow, b,
-					  xstar, cover, remainder) == 1){
-	  
-	  // Lift cover inequality and add to cut set 
-	  if (!liftAndUncomplementAndAdd(rowUpper[rowIndex], krow, b,
-					 complement, rowIndex, cover, remainder,
-                                         cs)) {
-	    // Reset local data and continue to the next iteration 
-	    // of the rowIndex-loop
-	    // I am not sure this is needed but I am just being careful
-	    for(k=0; k<krow.getNumElements(); k++) {
-	      if (complement[krow.getIndices()[k]]){
-		xstar[krow.getIndices()[k]]= 1.0-xstar[krow.getIndices()[k]];
-		complement[krow.getIndices()[k]]=0;        
-	      }
-	    }
-	    krow.setVector(0,NULL,NULL);
-	    continue;
-	  }  
-	}
-      } 
-      else {
-	if (findLPMostViolatedMinCover(nCols, rowIndex, krow, b,
-				       xstar, cover, remainder) == 1){
-	  
-	  // Lift cover inequality and add to cut set 
-	  if (!liftAndUncomplementAndAdd(rowUpper[rowIndex], krow, b,
-					 complement, rowIndex, cover, remainder,
-                                         cs)) {
-	    // Reset local data and continue to the next iteration 
-	    // of the rowIndex-loop
-	    // I am not sure this is needed but I am just being careful
-	    for(k=0; k<krow.getNumElements(); k++) {
-	      if (complement[krow.getIndices()[k]]){
-		xstar[krow.getIndices()[k]]= 1.0-xstar[krow.getIndices()[k]];
-		complement[krow.getIndices()[k]]=0;        
-	      }
-	    }
-	    krow.setVector(0,NULL,NULL);
-	    continue;
-	  }  
-	}
-      } 
-      
-      
-      
       // Reset xstar and complement to their initialized values for the next
       // go-around 
       int k;
@@ -805,6 +641,470 @@ void CglKnapsackCover::generateCuts(const OsiSolverInterface& si, OsiCuts& cs,
   delete [] vlbValue;
   delete [] effectiveLower;
   delete [] effectiveUpper;
+}
+
+
+//-------------------------------------------------------------------
+// Run every cover finder + lifting on a canonical knapsack krow (all
+// coefficients positive, complemented literals flagged in complement[],
+// xstar already complemented). Indices of krow, xstar and complement only
+// need to live in [0,nCols), so this also works on a virtual knapsack.
+//-------------------------------------------------------------------
+void CglKnapsackCover::separateCanonicalKnapsack(int nCols,
+    CoinPackedVector &krow, double &b, int *complement, double *xstar,
+    int rowIndex, double rowub, int longRow, int longRow2, OsiCuts &cs)
+{
+    CoinPackedVector cover, remainder;
+
+
+    if (findGreedyCover(rowIndex, krow, b, xstar, cover, remainder) == 1){
+
+	// Lift cover inequality and add to cut set
+	if (!liftAndUncomplementAndAdd(rowub, krow, b,
+				       complement, rowIndex, cover,
+				       remainder, cs)) {
+	  // remaining finders are skipped, as in the original row loop
+	  return;
+	}
+    }
+
+    //////////////////////////////////////////////////////
+    // Try to generate a violated                       //
+    // minimal cover using pseudo John and Ellis logic  //
+    //////////////////////////////////////////////////////
+
+    // Reset the cover and remainder
+    cover.setVector(0,NULL,NULL);
+    remainder.setVector(0,NULL,NULL);
+
+    if (findPseudoJohnAndEllisCover(rowIndex, krow, b,
+				      xstar, cover, remainder) == 1){
+	int n = krow.getNumElements();
+	bool possible = (n<=longRow);
+	if (possible) {
+	  // Calculate the sum of the knapsack coefficients of the cover variables
+	  double sum = cover.sum();
+
+	  // Define lambda to be the "cover excess".
+	  // By definition, lambda > 0. If this is not the case, something's screwy. Exit gracefully.
+	  double lambda = sum-b;
+	  if (lambda < epsilon_) {
+#ifdef CGL_DEBUG
+	    if (lambda < -epsilon_) {
+	      printf("lambda < epsilon....aborting. \n");
+	      std::cout << "lambda " << lambda << " epsilon " << epsilon_ << std::endl;
+	      abort();
+	    } else {
+#endif
+	      possible=false;
+#ifdef CGL_DEBUG
+	    }
+#endif
+	  }
+	}
+	if (possible) {
+	  CoinPackedVector atOnes;
+	  CoinPackedVector fracCover; // different than cover
+	  int nInCover = cover.getNumElements();
+	  const int * ind = cover.getIndices();
+	  const double * elsIn = cover.getElements();
+	  for (int i=0;i<nInCover;i++) {
+	    int iColumn = ind[i];
+	    double value = elsIn[i];
+	    if (xstar[iColumn]<1.0)
+	      fracCover.insert(iColumn,value);
+	    else
+	      atOnes.insert(iColumn,value);
+	  }
+        liftUpDownAndUncomplementAndAdd(nCols, xstar, complement, rowIndex,
+                                        n, b, fracCover,
+                                        atOnes, remainder, cs);
+#if 0
+	} else {
+	  // (Sequence Independent) Lift cover inequality and add to cut set
+	  if (!liftAndUncomplementAndAdd(rowub, krow, b,
+				       complement, rowIndex, cover,
+				       remainder, cs)) {
+	    // remaining finders are skipped, as in the original row loop
+	    return;
+	  }
+#endif
+	}
+
+	// Skip experiment for now...
+#if 0
+	// experimenting here...
+	// (Sequence Dependent) Lift cover inequality and add to cut set
+	seqLiftAndUncomplementAndAdd(nCols, xstar, complement, rowIndex,
+				     krow.getNumElements(), b, cover, remainder,
+				     cs);
+#endif
+    }
+
+    //////////////////////////////////////////////////////
+    // Try to generate cuts using covers of unsat       //
+    // vars on reduced krows with John and Ellis logic  //
+    //////////////////////////////////////////////////////
+    CoinPackedVector atOnes;
+    CoinPackedVector fracCover; // different than cover
+
+    // reset the remainder
+    remainder.setVector(0,NULL,NULL);
+
+    if (expensiveCuts_||krow.getNumElements()<=longRow) {
+      if (findJohnAndEllisCover(rowIndex, krow, b,
+                                xstar, fracCover, atOnes, remainder) == 1){
+
+        // experimenting here...
+        // Sequence Dependent Lifting up on remainders and lifting down on the
+        // atOnes
+        liftUpDownAndUncomplementAndAdd(nCols, xstar, complement, rowIndex,
+                                        krow.getNumElements(), b, fracCover,
+                                        atOnes, remainder, cs);
+      }
+    }
+
+    //////////////////////////////////////////////////////
+    // Try to generate a violated                       //
+    // minimal cover by considering the                 //
+    // most violated cover problem                      //
+    //////////////////////////////////////////////////////
+
+
+    // reset cover and remainder
+    cover.setVector(0,NULL,NULL);
+    remainder.setVector(0,NULL,NULL);
+
+    // if the size of the krow is "small",
+    //    use an exact algorithm to find the most violated (minimal) cover,
+    // else,
+    //    use an lp-relaxation to find the most violated (minimal) cover.
+    if(krow.getNumElements()<=longRow2){
+	if (findExactMostViolatedMinCover(nCols, rowIndex, krow, b,
+					  xstar, cover, remainder) == 1){
+
+	  // Lift cover inequality and add to cut set
+	  if (!liftAndUncomplementAndAdd(rowub, krow, b,
+					 complement, rowIndex, cover, remainder,
+                                       cs)) {
+	    // remaining finders are skipped, as in the original row loop
+	    return;
+	  }
+	}
+    }
+    else {
+	if (findLPMostViolatedMinCover(nCols, rowIndex, krow, b,
+				       xstar, cover, remainder) == 1){
+
+	  // Lift cover inequality and add to cut set
+	  if (!liftAndUncomplementAndAdd(rowub, krow, b,
+					 complement, rowIndex, cover, remainder,
+                                       cs)) {
+	    // remaining finders are skipped, as in the original row loop
+	    return;
+	  }
+	}
+    }
+}
+
+//-------------------------------------------------------------------
+// Conflict-aware (cover by disjoint cliques) separation.
+//
+// Items of the canonical knapsack sum_i a_i y_i <= b (y_i a literal: x_j or
+// 1-x_j) are partitioned into disjoint cliques S_k of the conflict graph.
+// X_k = sum_{i in S_k} y_i is binary, and with w_k = min_{i in S_k} a_i the
+// virtual knapsack sum_k w_k X_k <= b is a relaxation. Every valid cut
+// pi X <= pi0 for it (lifted covers included) gives the valid cut
+// sum_k pi_k sum_{i in S_k} y_i <= pi0, so the usual finders are reused
+// unchanged on the virtual knapsack and their cuts are expanded back.
+//-------------------------------------------------------------------
+void CglKnapsackCover::separateConflictAware(const CoinConflictGraph *cgraph,
+  int nCols, const CoinPackedVector &krow, double b, const int *complement,
+  const double *xstar, const double *colsol, int rowIndex, double rowub,
+  int longRow, int longRow2, size_t *cgTemp, char *cgIv, OsiCuts &cs)
+{
+  const int m = krow.getNumElements();
+  if (m < 3)
+    return;
+  const int *kInd = krow.getIndices();
+  const double *kEl = krow.getElements();
+  std::vector< size_t > lit(m);
+  for (int i = 0; i < m; i++)
+    lit[i] = kInd[i] + (complement[kInd[i]] ? static_cast< size_t >(nCols) : 0);
+  // degree() bounds the neighbour count from above, and a literal whose only
+  // neighbour is its own complement cannot conflict with another row item
+  std::vector< char > nonTrivial(m, 0);
+  int nNonTrivial = 0;
+  for (int i = 0; i < m; i++) {
+    const size_t deg = cgraph->degree(lit[i]);
+    const size_t cmp = lit[i] < static_cast< size_t >(nCols) ? lit[i] + nCols : lit[i] - nCols;
+    if (deg > 1 || (deg == 1 && !cgraph->conflicting(lit[i], cmp))) {
+      nonTrivial[i] = 1;
+      nNonTrivial++;
+    }
+  }
+  if (nNonTrivial < 2)
+    return;
+
+  // conflicts among the krow literals (dense m x m, m is bounded by maxInKnapsack_)
+  std::vector< char > conflict(static_cast< size_t >(m) * m, 0);
+  {
+    // map node -> krow position via a sorted list (no O(nCols) array per row)
+    std::vector< std::pair< size_t, int > > sorted(m);
+    for (int i = 0; i < m; i++)
+      sorted[i] = std::make_pair(lit[i], i);
+    std::sort(sorted.begin(), sorted.end());
+    int nWithConflict = 0;
+    for (int i = 0; i < m; i++) {
+      if (!nonTrivial[i])
+        continue;
+      bool any = false;
+      if (cgraph->degree(lit[i]) > 8 * static_cast< size_t >(m)) {
+        // dense node: pairwise queries are cheaper than listing all neighbours
+        for (int j = 0; j < m; j++) {
+          if (j == i || !nonTrivial[j] || !cgraph->conflicting(lit[i], lit[j]))
+            continue;
+          conflict[static_cast< size_t >(i) * m + j] = 1;
+          conflict[static_cast< size_t >(j) * m + i] = 1;
+          any = true;
+        }
+        if (any)
+          nWithConflict++;
+        continue;
+      }
+      std::pair< size_t, const size_t * > nb = cgraph->conflictingNodes(lit[i], cgTemp, cgIv);
+      for (size_t k = 0; k < nb.first; k++) {
+        const size_t u = nb.second[k];
+        cgIv[u] = 0;
+        std::vector< std::pair< size_t, int > >::const_iterator it = std::lower_bound(sorted.begin(), sorted.end(), std::make_pair(u, -1));
+        if (it != sorted.end() && it->first == u && it->second != i) {
+          conflict[static_cast< size_t >(i) * m + it->second] = 1;
+          conflict[static_cast< size_t >(it->second) * m + i] = 1;
+          any = true;
+        }
+      }
+      cgIv[lit[i]] = 0;
+      if (any)
+        nWithConflict++;
+    }
+    if (nWithConflict < 2)
+      return;
+  }
+  numberConflictRowsGrouped_++;
+
+  std::vector< double > val(m);
+  for (int i = 0; i < m; i++)
+    val[i] = xstar[kInd[i]];
+
+  const double relTol = 1.0e-9;
+  std::vector< int > group(m);
+  std::vector< int > members;
+  std::vector< int > order(m);
+  std::vector< int > seedLightest(m);
+  std::vector< double > coef(m), gPi;
+  std::vector< char > mapped(m);
+  std::vector< int > ext;
+  std::vector< std::pair< double, int > > gOrder;
+
+  // passes: post; pre with the weight tolerance; pre with looser ones. The
+  // group weight is its lightest item's, so merging fractional items of
+  // different weights can still give the most violated cover, but it can
+  // also make the virtual point integral (e.g. 0.76 + 0.24) or hide a heavy
+  // item's weight, so several tolerances are tried.
+  static const double ladder[] = { 0.5, 2.0, COIN_DBL_MAX };
+  const int nLadder = sizeof(ladder) / sizeof(ladder[0]);
+  for (int pass = 0; pass < 2 + nLadder; pass++) {
+    const int modeBit = pass ? 2 : 1;
+    if (!(conflictMode_ & modeBit))
+      continue;
+    double weightTol = conflictWeightTol_;
+    if (pass >= 2) {
+      weightTol = ladder[pass - 2];
+      if (weightTol <= conflictWeightTol_)
+        continue;
+    }
+    // seeds: post -> greedy cover items first (each the lightest of its
+    // group), then the rest; pre -> decreasing LP value
+    for (int i = 0; i < m; i++)
+      order[i] = i;
+    std::fill(seedLightest.begin(), seedLightest.end(), 0);
+    {
+      std::vector< std::pair< double, int > > key(m);
+      for (int i = 0; i < m; i++)
+        key[i] = std::make_pair(-val[i], i);
+      if (modeBit == 1) {
+        // greedy cover on fractional items by decreasing weight, as findGreedyCover
+        std::vector< std::pair< double, int > > byW(m);
+        for (int i = 0; i < m; i++)
+          byW[i] = std::make_pair(-kEl[i], i);
+        std::stable_sort(byW.begin(), byW.end());
+        double sumW = 0.0;
+        for (int k = 0; k < m && sumW <= b + epsilon2_; k++) {
+          const int i = byW[k].second;
+          if (val[i] >= epsilon_ && val[i] <= onetol_) {
+            sumW += kEl[i];
+            seedLightest[i] = 1;
+            key[i].first -= 2.0; // cover items first
+          }
+        }
+        if (sumW <= b + epsilon2_)
+          continue;
+      }
+      std::stable_sort(key.begin(), key.end());
+      for (int i = 0; i < m; i++)
+        order[i] = key[i].second;
+    }
+    std::fill(group.begin(), group.end(), -1);
+    std::vector< double > gW, gX;
+    std::vector< int > gStart, gItem;
+    int nGrouped = 0;
+    for (int o = 0; o < m; o++) {
+      const int s = order[o];
+      if (group[s] >= 0)
+        continue;
+      const int g = static_cast< int >(gW.size());
+      members.clear();
+      members.push_back(s);
+      group[s] = g;
+      double wMin = kEl[s], wMax = kEl[s], sumX = val[s];
+      const bool lightest = seedLightest[s] != 0;
+      while (true) {
+        int best = -1;
+        for (int oo = o + 1; oo < m; oo++) {
+          const int j = order[oo];
+          // zero items stay alone: they may be heavy cover items, and
+          // conflict lifting still gives them their group's coefficient
+          if (group[j] >= 0 || seedLightest[j] || val[j] < epsilon_)
+            continue;
+          const double a = kEl[j];
+          if (lightest) {
+            if (a < wMin * (1.0 - relTol))
+              continue;
+          } else {
+            const double lo = CoinMin(wMin, a), hi = CoinMax(wMax, a);
+            if (weightTol < 1.0e10 && hi > lo * (1.0 + weightTol + relTol))
+              continue;
+          }
+          bool ok = true;
+          for (size_t k = 0; k < members.size() && ok; k++)
+            ok = conflict[static_cast< size_t >(j) * m + members[k]] != 0;
+          if (!ok)
+            continue;
+          best = j; // order is by decreasing LP value
+          break;
+        }
+        if (best < 0)
+          break;
+        members.push_back(best);
+        group[best] = g;
+        wMin = CoinMin(wMin, kEl[best]);
+        wMax = CoinMax(wMax, kEl[best]);
+        sumX += val[best];
+      }
+      if (members.size() > 1)
+        nGrouped++;
+      gW.push_back(wMin);
+      gX.push_back(CoinMin(1.0, sumX));
+      gStart.push_back(static_cast< int >(gItem.size()));
+      for (size_t k = 0; k < members.size(); k++)
+        gItem.push_back(members[k]);
+    }
+    const int q = static_cast< int >(gW.size());
+    gStart.push_back(static_cast< int >(gItem.size()));
+    if (!nGrouped || q < 3)
+      continue;
+    // virtual knapsack in index space [0,q)
+    bool frac = false;
+    double sumW = 0.0;
+    for (int k = 0; k < q; k++) {
+      if (gX[k] > epsilon_ && gX[k] < onetol_)
+        frac = true;
+      sumW += gW[k];
+    }
+    if (!frac || sumW <= b + epsilon2_)
+      continue;
+    std::vector< int > vInd(q);
+    for (int k = 0; k < q; k++)
+      vInd[k] = k;
+    CoinPackedVector vKrow(q, &vInd[0], &gW[0]);
+    std::vector< int > vComp(q, 0);
+    std::vector< double > vX(gX);
+    double vb = b;
+    OsiCuts vcs;
+    separateCanonicalKnapsack(q, vKrow, vb, &vComp[0], &vX[0], rowIndex,
+                              rowub, longRow, longRow2, vcs);
+    // expand back, then conflict lifting: an item j alone in its group with
+    // a_j >= w_k that conflicts with every member of group k can take
+    // coefficient pi_k (y_j = 1 maps to X_k = 1, still feasible for the
+    // aggregated knapsack). Items mapped to the same group must conflict
+    // with each other, and each item is mapped at most once.
+    for (int c = 0; c < vcs.sizeRowCuts(); c++) {
+      const OsiRowCut &vrc = vcs.rowCut(c);
+      const CoinPackedVector &vrow = vrc.row();
+      std::fill(coef.begin(), coef.end(), 0.0);
+      gPi.assign(q, 0.0);
+      for (int e = 0; e < vrow.getNumElements(); e++) {
+        const int k = vrow.getIndices()[e];
+        gPi[k] = vrow.getElements()[e];
+        for (int t = gStart[k]; t < gStart[k + 1]; t++)
+          coef[gItem[t]] = gPi[k];
+      }
+      gOrder.clear();
+      for (int k = 0; k < q; k++)
+        if (gPi[k] > 0.0)
+          gOrder.push_back(std::make_pair(-gPi[k], k));
+      std::sort(gOrder.begin(), gOrder.end());
+      std::fill(mapped.begin(), mapped.end(), 0);
+      for (size_t o = 0; o < gOrder.size(); o++) {
+        const int k = gOrder[o].second;
+        const double pi = gPi[k];
+        ext.assign(gItem.begin() + gStart[k], gItem.begin() + gStart[k + 1]);
+        for (int oo = 0; oo < m; oo++) {
+          const int j = order[oo];
+          if (mapped[j] || coef[j] >= pi - 1.0e-9 || group[j] == k)
+            continue;
+          const int gj = group[j];
+          if (gStart[gj + 1] - gStart[gj] != 1 || kEl[j] < gW[k] * (1.0 - relTol))
+            continue;
+          bool ok = true;
+          for (size_t t = 0; t < ext.size() && ok; t++)
+            ok = conflict[static_cast< size_t >(j) * m + ext[t]] != 0;
+          if (!ok)
+            continue;
+          coef[j] = pi;
+          mapped[j] = 1;
+          ext.push_back(j);
+        }
+      }
+      double rhs = vrc.ub();
+      std::vector< int > cInd;
+      std::vector< double > cEl;
+      double lhs = 0.0;
+      for (int i = 0; i < m; i++) {
+        if (coef[i] == 0.0)
+          continue;
+        const int col = kInd[i];
+        double cf = coef[i];
+        if (complement[col]) {
+          cf = -cf;
+          rhs -= coef[i];
+        }
+        cInd.push_back(col);
+        cEl.push_back(cf);
+        lhs += cf * colsol[col];
+      }
+      if (lhs <= rhs + epsilon2_)
+        continue;
+      OsiRowCut rc;
+      rc.setRow(static_cast< int >(cInd.size()), &cInd[0], &cEl[0], false);
+      rc.setLb(-COIN_DBL_MAX);
+      rc.setUb(rhs);
+      int before = cs.sizeRowCuts();
+      cs.insertIfNotDuplicate(rc);
+      if (cs.sizeRowCuts() > before)
+        numberConflictCuts_++;
+    }
+  }
 }
 
 void
@@ -3692,7 +3992,15 @@ onetol_(1-epsilon_),
 maxInKnapsack_(50),
 numRowsToCheck_(-1),
 rowsToCheck_(0),
-expensiveCuts_(false)
+expensiveCuts_(false),
+conflictMode_(0),
+conflictTreeEnabled_(true),
+conflictTreeSuppressed_(false),
+conflictWeightTol_(0.0),
+numberConflictCuts_(0),
+numberConflictRowsChecked_(0),
+numberConflictRowsGrouped_(0),
+conflictTime_(0.0)
 {
   numberCliques_=0;
   numberColumns_=0;
@@ -3717,7 +4025,15 @@ CglKnapsackCover::CglKnapsackCover (const CglKnapsackCover & source) :
    maxInKnapsack_(source.maxInKnapsack_),
    numRowsToCheck_(source.numRowsToCheck_),
    rowsToCheck_(0),
-   expensiveCuts_(source.expensiveCuts_)
+   expensiveCuts_(source.expensiveCuts_),
+   conflictMode_(source.conflictMode_),
+   conflictTreeEnabled_(source.conflictTreeEnabled_),
+   conflictTreeSuppressed_(source.conflictTreeSuppressed_),
+   conflictWeightTol_(source.conflictWeightTol_),
+   numberConflictCuts_(0),
+   numberConflictRowsChecked_(0),
+   numberConflictRowsGrouped_(0),
+   conflictTime_(0.0)
 {
    if (numRowsToCheck_ > 0) {
       rowsToCheck_ = new int[numRowsToCheck_];
@@ -3801,6 +4117,10 @@ CglKnapsackCover::operator=(const CglKnapsackCover& rhs)
 	 rowsToCheck_ = 0;
       }
       expensiveCuts_ = rhs.expensiveCuts_;
+      conflictMode_ = rhs.conflictMode_;
+      conflictTreeEnabled_=rhs.conflictTreeEnabled_;
+      conflictTreeSuppressed_=rhs.conflictTreeSuppressed_;
+      conflictWeightTol_ = rhs.conflictWeightTol_;
       deleteCliques();
       numberCliques_=rhs.numberCliques_;
       numberColumns_=rhs.numberColumns_;
@@ -3856,6 +4176,10 @@ CglKnapsackCover::generateCpp( FILE * fp)
     else
       fprintf(fp,"4  knapsackCover.switchOffExpensive();\n");
   }
+  fprintf(fp,"%d  knapsackCover.setConflictMode(%d);\n",
+          conflictMode_ != other.conflictMode_ ? 3 : 4, conflictMode_);
+  fprintf(fp,"%d  knapsackCover.setConflictWeightTolerance(%g);\n",
+          conflictWeightTol_ != other.conflictWeightTol_ ? 3 : 4, conflictWeightTol_);
   if (getAggressiveness()!=other.getAggressiveness())
     fprintf(fp,"3  knapsackCover.setAggressiveness(%d);\n",getAggressiveness());
   else
