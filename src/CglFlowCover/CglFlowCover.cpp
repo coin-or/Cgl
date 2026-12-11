@@ -1404,14 +1404,24 @@ CglFlowCover::determineOneRowType(const OsiSolverInterface& si,
     }
     else {                               // EXACTLY one binary
       if (rowLen == 2) {               // One binary and one other type
+	/* flowPreprocess() stores this row as y <= u x or y >= l x and
+	   drops its rhs.  That is only valid when dropping the rhs relaxes
+	   the row: rhs <= 0 in the '<=' form (y <= u x + rhs/a_y, or
+	   y >= l x - rhs/|a_y|), rhs = 0 for an equality.  A positive rhs
+	   of 1e-6 gives a bound that cuts off points on it (#840); such
+	   rows are treated as mixed rows below. */
+	const double zeroRhs = 1.0e-12;
 	if (sense == 'L') {
-	  if (numNegCol == 1 && numNegBin == 1)
-	    rowType = CGLFLOW_ROW_VARUB;
-	  if (numPosCol == 1 && numPosBin == 1)
-	    rowType = CGLFLOW_ROW_VARLB;
+	  if (rhs <= zeroRhs) {
+	    if (numNegCol == 1 && numNegBin == 1)
+	      rowType = CGLFLOW_ROW_VARUB;
+	    if (numPosCol == 1 && numPosBin == 1)
+	      rowType = CGLFLOW_ROW_VARLB;
+	  }
 	}
-	else
+	else if (fabs(rhs) <= zeroRhs) {
 	  rowType = CGLFLOW_ROW_VAREQ;
+	}
       }
       else {               // One binary and 2 or more other types
 	if (numNegCol==1 && numNegBin==1) {// Binary has neg coef and 
