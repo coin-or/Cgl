@@ -3100,7 +3100,23 @@ CglPreProcess::preProcessNonDefault(OsiSolverInterface &model,
 	}
 #ifdef CGL_HAS_CLP
 	OsiClpSolverInterface * clpSolver = getClpSolver(newModel);
-	if (clpSolver) {
+	/* Clp's tightenBounds also fixes columns on dual arguments (a
+	   column whose cost favours one bound and that no row stops from
+	   going there is fixed at that bound).  That is not valid for
+	   prohibited columns (SOS members, semi-continuous columns): fixing
+	   two members of an SOS1 set at 1 makes the model infeasible.  It
+	   knows nothing about prohibited columns, so skip it if there are
+	   any. */
+	bool anyProhibited = false;
+	if (prohibited_) {
+	  for (int i = 0; i < numberProhibited_; i++) {
+	    if (prohibited_[i]) {
+	      anyProhibited = true;
+	      break;
+	    }
+	  }
+	}
+	if (clpSolver && !anyProhibited) {
 	  change = clpSolver->tightenBounds();
 	  if (change > 0) {
 	    numberChanges += change;
