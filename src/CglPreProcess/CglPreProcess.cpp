@@ -2327,13 +2327,15 @@ CglPreProcess::preProcessNonDefault(OsiSolverInterface &model,
       presolvedModel->messageHandler()->setLogLevel(saveLogLevel);
       //presolvedModel->writeMps("new");
       writeDebugMps(presolvedModel, "ordinary", pinfo);
-      // update prohibited and rowType
-      update(pinfo, presolvedModel,scBound);
       if (!presolvedModel->getNumRows()) {
+        // Presolve is thrown away and the passes below work on startModel2,
+        // so prohibited_, rowType_ and scBound must keep its numbering.
         doInitialPresolve = 0;
         delete presolvedModel;
         delete pinfo;
       } else {
+        // update prohibited and rowType
+        update(pinfo, presolvedModel,scBound);
         model_[0] = presolvedModel;
         presolve_[0] = pinfo;
         modifiedModel_[0] = presolvedModel->clone();
