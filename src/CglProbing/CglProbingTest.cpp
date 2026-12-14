@@ -214,5 +214,40 @@ CglProbingUnitTest(
     delete siP;
   }
 
+  // One generator on models of different sizes (CglPreProcess and a second
+  // solve in Cbc do this).  lookedAt_ was sized once, for the first model
+  // probed, so probing a larger model wrote past its end.
+  {
+    CglProbing test2;
+    test2.setMode(2);
+    test2.setRowCuts(3);
+    const char *names[] = { "p0033", "p0201", "p0033" };
+    for (int iModel = 0; iModel < 3; iModel++) {
+      OsiSolverInterface *siP = baseSiP->clone();
+      std::string fn = mpsDir + names[iModel];
+      siP->readMps(fn.c_str(), "mps");
+      siP->initialSolve();
+      OsiCuts osicuts;
+      test2.generateCuts(*siP, osicuts);
+      const int nCols = siP->getNumCols();
+      const int nLook = test2.numberThisTime();
+      const int *lookedAt = test2.lookedAt();
+      assert(nLook <= nCols);
+      for (int i = 0; i < nLook; i++)
+        assert(lookedAt[i] >= 0 && lookedAt[i] < nCols);
+      // A copy holds the same entries
+      CglProbing copy(test2);
+      assert(copy.numberThisTime() == nLook);
+      for (int i = 0; i < nLook; i++)
+        assert(copy.lookedAt()[i] == lookedAt[i]);
+      CglProbing assigned;
+      assigned = test2;
+      assert(assigned.numberThisTime() == nLook);
+      for (int i = 0; i < nLook; i++)
+        assert(assigned.lookedAt()[i] == lookedAt[i]);
+      delete siP;
+    }
+  }
+
 }
 
