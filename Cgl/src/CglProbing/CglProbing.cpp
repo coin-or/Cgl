@@ -2082,10 +2082,11 @@ int CglProbing::gutsOfGenerateCuts(const OsiSolverInterface & si,
   const CoinBigIndex * rowStart = rowCopy->getVectorStarts();
   const int * rowLength = rowCopy->getVectorLengths(); 
   const double * rowElements = rowCopy->getElements();
-  // Arrays so user can find out what happened
-  if (!lookedAt_) {
-    lookedAt_ = new int[nCols];
-  }
+  // Arrays so user can find out what happened.
+  // Sized for this model: the same generator can be used on models with
+  // different numbers of columns (CglPreProcess, a second solve in Cbc).
+  delete [] lookedAt_;
+  lookedAt_ = new int[nCols];
   numberThisTime_=0;
   // Let us never add more than twice the number of rows worth of row cuts
   // Keep cuts out of cs until end so we can find duplicates quickly
@@ -9255,8 +9256,10 @@ CglProbing::CglProbing (  const CglProbing & rhs)
   }
   numberThisTime_=rhs.numberThisTime_;
   totalTimesCalled_=rhs.totalTimesCalled_;
-  if (numberColumns_)
-    lookedAt_=CoinCopyOfArray(rhs.lookedAt_,numberColumns_);
+  // Only the first numberThisTime_ entries are in use, and the array was
+  // sized for the last model probed, not for numberColumns_
+  if (rhs.lookedAt_ && numberThisTime_ > 0)
+    lookedAt_=CoinCopyOfArray(rhs.lookedAt_,numberThisTime_);
   else
     lookedAt_ = NULL;
   if (numberCliques_) {
@@ -9432,8 +9435,9 @@ CglProbing::operator=(
     }
     numberThisTime_=rhs.numberThisTime_;
     totalTimesCalled_=rhs.totalTimesCalled_;
-    if (numberColumns_)
-      lookedAt_=CoinCopyOfArray(rhs.lookedAt_,numberColumns_);
+    // See the copy constructor
+    if (rhs.lookedAt_ && numberThisTime_ > 0)
+      lookedAt_=CoinCopyOfArray(rhs.lookedAt_,numberThisTime_);
     else
       lookedAt_ = NULL;
     if (numberCliques_) {
