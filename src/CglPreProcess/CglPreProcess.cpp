@@ -6816,18 +6816,26 @@ CglPreProcess::modified(OsiSolverInterface *model,
               double lower = thisCut->lb();
               double upper = thisCut->ub();
               if (probingCut) {
-                int i;
+		int i;
                 int nFree = 0;
+		double largest = 0.0;
+		double smallest = COIN_DBL_MAX;
                 for (i = 0; i < n; i++) {
                   int iColumn = columnCut[i];
+		  double absval = fabs(elementCut[i]);
+		  largest = std::max(largest,absval);
+		  smallest = std::min(smallest,absval);
                   if (columnUpper[iColumn] > columnLower[iColumn] + 1.0e-12)
                     nFree++;
                 }
                 bool good = (n == nFree);
+		// Do not take if numbers look bad
+		if (largest>1.0e6*smallest)
+		  good = false;
                 nFree = 0;
                 int n1 = rowLength[iRow];
                 CoinBigIndex start = rowStart[iRow];
-                for (i = 0; i < n1; i++) {
+		for (i = 0; i < n1; i++) {
                   int iColumn = column[start + i];
                   if (columnUpper[iColumn] > columnLower[iColumn] + 1.0e-12)
                     nFree++;
