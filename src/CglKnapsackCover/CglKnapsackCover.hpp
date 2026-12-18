@@ -6,6 +6,7 @@
 #define CglKnapsackCover_H
 
 #include <string>
+#include <vector>
 
 #include "CglCutGenerator.hpp"
 #include "CglTreeInfo.hpp"
@@ -28,6 +29,45 @@ public:
   */
   virtual void generateCuts(const OsiSolverInterface & si, OsiCuts & cs,
 			    const CglTreeInfo info = CglTreeInfo());
+  struct PreRootFeature {
+    int row;
+    int terms;
+    int complemented;
+    int objectiveTerms;
+    int coverTerms;
+    int cutTerms;
+    double capacity;
+    double minWeight;
+    double maxWeight;
+    double weightCv;
+    double excessRatio;
+    double localViolation;
+    const char *outcome;
+  };
+  struct PreRootStats {
+    int rowsScanned;
+    int eligibleRows;
+    int covers;
+    int usefulCuts;
+    int longRows;
+    bool cutLimitReached;
+    bool rowLimitReached;
+    bool timeLimitReached;
+    int noCover;
+    int liftingFailed;
+    int invalidCut;
+    int locallyRedundant;
+    int duplicates;
+    int skippedNonbinary;
+    int skippedTwoSided;
+    int buckets[5][3];
+    std::vector<PreRootFeature> features;
+  };
+
+  /// Generate LP-independent cuts from one-sided binary knapsack rows.
+  /// A negative time limit means no wall-clock limit.
+  PreRootStats generatePreRootCuts(const OsiSolverInterface &si, OsiCuts &cs,
+    double timeLimit = -1.0);
   //@}
 
   /**@name Constructors and destructors */

@@ -3,6 +3,8 @@
 // This code is licensed under the terms of the Eclipse Public License (EPL).
 
 #include <cstdio>
+#include <cmath>
+#include <random>
 
 #ifdef NDEBUG
 #undef NDEBUG
@@ -15,6 +17,162 @@
 #include "OsiRowCut.hpp"
 #include "OsiCuts.hpp"
 #include <vector>
+
+void CglKnapsackCoverPreRootTest(const OsiSolverInterface *baseSiP)
+{
+  // The separator runs before an LP solution exists and preserves all binary points.
+  for (int mode = 0; mode < 4; ++mode) {
+    const bool complemented = mode % 2;
+    const bool lowerSide = mode >= 2;
+    OsiSolverInterface *si = baseSiP->clone();
+    CoinPackedMatrix matrix(false, 0, 0);
+    matrix.setDimensions(0, 3);
+    int indices[] = { 0, 1, 2 };
+    double values[] = { 6, complemented ? -6.0 : 6.0, 5 };
+    if (lowerSide)
+      for (int j = 0; j < 3; ++j)
+        values[j] = -values[j];
+    matrix.appendRow(3, indices, values);
+    double lower[] = { 0, 0, 0 }, upper[] = { 1, 1, 1 }, objective[] = { 0, 0, 0 };
+    const double rhs = complemented ? 4.0 : 10.0;
+    double rowLower[] = { lowerSide ? -rhs : -si->getInfinity() };
+    double rowUpper[] = { lowerSide ? si->getInfinity() : rhs };
+    si->loadProblem(matrix, lower, upper, objective, rowLower, rowUpper);
+    for (int j = 0; j < 3; ++j)
+      si->setInteger(j);
+    CglKnapsackCover generator;
+    OsiCuts cuts;
+    OsiCuts expiredCuts;
+    CglKnapsackCover::PreRootStats expired = generator.generatePreRootCuts(*si, expiredCuts, 0.0);
+    assert(expired.timeLimitReached && expired.rowsScanned == 0 && expiredCuts.sizeRowCuts() == 0);
+    CglKnapsackCover::PreRootStats stats = generator.generatePreRootCuts(*si, cuts);
+    assert(stats.eligibleRows == 1 && cuts.sizeRowCuts() == 1);
+    const OsiRowCut &cut = cuts.rowCut(0);
+    for (int mask = 0; mask < 8; ++mask) {
+      double activity = 0.0, cutActivity = 0.0;
+      for (int j = 0; j < 3; ++j)
+        activity += values[j] * ((mask >> j) & 1);
+      if (activity > rowUpper[0] || activity < rowLower[0])
+        continue;
+      for (int k = 0; k < cut.row().getNumElements(); ++k)
+        cutActivity += cut.row().getElements()[k] * ((mask >> cut.row().getIndices()[k]) & 1);
+      assert(cutActivity <= cut.ub() + 1.0e-8);
+    }
+    double point[] = { 5.0 / 6.0, complemented ? 1.0 : 0.0, 1.0 };
+    double cutActivity = 0.0;
+    for (int k = 0; k < cut.row().getNumElements(); ++k)
+      cutActivity += cut.row().getElements()[k] * point[cut.row().getIndices()[k]];
+    assert(cutActivity > cut.ub() + 0.1);
+    si->setContinuous(2);
+    OsiCuts mixedCuts;
+    generator.generatePreRootCuts(*si, mixedCuts);
+    assert(mixedCuts.sizeRowCuts() == 0);
+    si->setInteger(2);
+    si->setColBounds(2, 0, 0);
+    OsiCuts fixedCuts;
+    generator.generatePreRootCuts(*si, fixedCuts);
+    assert(fixedCuts.sizeRowCuts() == 1);
+    si->setRowBounds(0, lowerSide ? -rhs : rhs, lowerSide ? -rhs : rhs);
+    OsiCuts rangedCuts;
+    generator.generatePreRootCuts(*si, rangedCuts);
+    assert(rangedCuts.sizeRowCuts() == 0);
+    delete si;
+  }
+
+  {
+    OsiSolverInterface *si = baseSiP->clone();
+    CoinPackedMatrix matrix(false, 0, 0);
+    matrix.setDimensions(0, 1);
+    CoinPackedVector empty;
+    for (int i = 0; i < 100001; ++i)
+      matrix.appendRow(empty);
+    const double lower[] = { 0.0 }, upper[] = { 1.0 }, objective[] = { 0.0 };
+    std::vector<double> rowLower(100001, -si->getInfinity());
+    std::vector<double> rowUpper(100001, 1.0);
+    si->loadProblem(matrix, lower, upper, objective, &rowLower[0], &rowUpper[0]);
+    CglKnapsackCover generator;
+    OsiCuts cuts;
+    CglKnapsackCover::PreRootStats stats = generator.generatePreRootCuts(*si, cuts);
+    assert(stats.rowLimitReached && stats.rowsScanned == 100000 && cuts.sizeRowCuts() == 0);
+    delete si;
+  }
+
+  {
+    OsiSolverInterface *si = baseSiP->clone();
+    CoinPackedMatrix matrix(false, 0, 0);
+    matrix.setDimensions(0, 3);
+    int indices[] = { 0, 1, 2 };
+    double values[] = { 6, 6, 5 };
+    matrix.appendRow(3, indices, values);
+    double lower[] = { 0, 0, 0 }, upper[] = { 1, 1, 1 }, objective[] = { 0, 0, 0 };
+    double rowLower[] = { -si->getInfinity() }, rowUpper[] = { 11.0 - 5.0e-8 };
+    si->loadProblem(matrix, lower, upper, objective, rowLower, rowUpper);
+    for (int j = 0; j < 3; ++j)
+      si->setInteger(j);
+    CglKnapsackCover generator;
+    OsiCuts cuts;
+    generator.generatePreRootCuts(*si, cuts);
+    assert(cuts.sizeRowCuts() == 1);
+    const OsiRowCut &cut = cuts.rowCut(0);
+    double activity = 0.0;
+    for (int k = 0; k < cut.row().getNumElements(); ++k) {
+      const int col = cut.row().getIndices()[k];
+      if (col == 0 || col == 2)
+        activity += cut.row().getElements()[k];
+    }
+    assert(activity <= cut.ub() + 1.0e-8);
+    delete si;
+  }
+
+  {
+    std::mt19937 rng(19341);
+    int generated = 0;
+    for (int trial = 0; trial < 1000; ++trial) {
+      OsiSolverInterface *si = baseSiP->clone();
+      const int n = 3 + rng() % 6;
+      CoinPackedMatrix matrix(false, 0, 0);
+      matrix.setDimensions(0, n);
+      std::vector<int> indices(n);
+      std::vector<double> values(n), lower(n, 0.0), upper(n, 1.0), objective(n, 0.0);
+      double total = 0.0, negative = 0.0;
+      for (int j = 0; j < n; ++j) {
+        indices[j] = j;
+        const double weight = (1 + rng() % 300) / 10.0;
+        values[j] = rng() % 2 ? weight : -weight;
+        total += weight;
+        if (values[j] < 0.0)
+          negative += weight;
+      }
+      matrix.appendRow(n, &indices[0], &values[0]);
+      double rowLower[] = { -si->getInfinity() };
+      double rowUpper[] = { total * (0.25 + 0.5 * (rng() % 1000) / 1000.0) - negative };
+      si->loadProblem(matrix, &lower[0], &upper[0], &objective[0], rowLower, rowUpper);
+      for (int j = 0; j < n; ++j)
+        si->setInteger(j);
+      CglKnapsackCover generator;
+      OsiCuts cuts;
+      generator.generatePreRootCuts(*si, cuts);
+      generated += cuts.sizeRowCuts();
+      for (int mask = 0; mask < (1 << n); ++mask) {
+        double activity = 0.0;
+        for (int j = 0; j < n; ++j)
+          activity += values[j] * ((mask >> j) & 1);
+        if (activity > rowUpper[0] + 1.0e-9)
+          continue;
+        for (int c = 0; c < cuts.sizeRowCuts(); ++c) {
+          const OsiRowCut &cut = cuts.rowCut(c);
+          double cutActivity = 0.0;
+          for (int k = 0; k < cut.row().getNumElements(); ++k)
+            cutActivity += cut.row().getElements()[k] * ((mask >> cut.row().getIndices()[k]) & 1);
+          assert(cutActivity <= cut.ub() + 1.0e-7);
+        }
+      }
+      delete si;
+    }
+    assert(generated > 100);
+  }
+
+}
 
 static void
 liftingBreakpointUnitTest(const OsiSolverInterface *baseSiP)
@@ -282,6 +440,7 @@ conflictAwareUnitTest(const OsiSolverInterface *baseSiP)
 CGLLIB_EXPORT void
 CglKnapsackCoverFeatureUnitTest(const OsiSolverInterface *baseSiP)
 {
+  CglKnapsackCoverPreRootTest(baseSiP);
   liftingBreakpointUnitTest(baseSiP);
   conflictAwareUnitTest(baseSiP);
 }
@@ -294,6 +453,15 @@ CglKnapsackCoverUnitTest(
 {
   int i;
   CoinRelFltEq eq(0.000001);
+  {
+    CglKnapsackCover generator;
+    CoinPackedVector row, cover, remainder;
+    row.insert(0, 1.0e308);
+    row.insert(1, 1.0e308);
+    double solution[] = { 0.5, 0.5 }, capacity = 1.5e308;
+    assert(generator.findLPMostViolatedMinCover(2, 0, row, capacity,
+      solution, cover, remainder) == -1);
+  }
 
   CglKnapsackCoverFeatureUnitTest(baseSiP);
 
