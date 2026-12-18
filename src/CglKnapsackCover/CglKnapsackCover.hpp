@@ -29,45 +29,10 @@ public:
   */
   virtual void generateCuts(const OsiSolverInterface & si, OsiCuts & cs,
 			    const CglTreeInfo info = CglTreeInfo());
-  struct PreRootFeature {
-    int row;
-    int terms;
-    int complemented;
-    int objectiveTerms;
-    int coverTerms;
-    int cutTerms;
-    double capacity;
-    double minWeight;
-    double maxWeight;
-    double weightCv;
-    double excessRatio;
-    double localViolation;
-    const char *outcome;
-  };
-  struct PreRootStats {
-    int rowsScanned;
-    int eligibleRows;
-    int covers;
-    int usefulCuts;
-    int longRows;
-    bool cutLimitReached;
-    bool rowLimitReached;
-    bool timeLimitReached;
-    int noCover;
-    int liftingFailed;
-    int invalidCut;
-    int locallyRedundant;
-    int duplicates;
-    int skippedNonbinary;
-    int skippedTwoSided;
-    int buckets[5][3];
-    std::vector<PreRootFeature> features;
-  };
-
   /// Generate LP-independent cuts from one-sided binary knapsack rows.
-  /// A negative time limit means no wall-clock limit.
-  PreRootStats generatePreRootCuts(const OsiSolverInterface &si, OsiCuts &cs,
-    double timeLimit = -1.0);
+  /// Stops after at most 100,000 rows, 10 million row entries or 1,000 cuts;
+  /// returns false if one of those limits stops the scan.
+  bool generatePreRootCuts(const OsiSolverInterface &si, OsiCuts &cs);
   //@}
 
   /**@name Constructors and destructors */
@@ -250,7 +215,8 @@ private:
      int nRowElem,
      CoinPackedVector & cover,
      CoinPackedVector & remainder,
-     CoinPackedVector & cut );
+     CoinPackedVector & cut,
+     bool useGub = true );
  
   /// sequence-independent lift and uncomplement and add the resulting cut to the cut set
   int liftAndUncomplementAndAdd(

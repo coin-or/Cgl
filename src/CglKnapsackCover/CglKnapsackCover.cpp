@@ -36,9 +36,8 @@
 // capacity stays elementSum-b-epsilon_ and tied items stay out of the packed set.
 static const double knapsackCapacityMargin = 1.0e-6;
 
-CglKnapsackCover::PreRootStats
-CglKnapsackCover::generatePreRootCuts(const OsiSolverInterface &si, OsiCuts &cs,
-  double timeLimit)
+bool
+CglKnapsackCover::generatePreRootCuts(const OsiSolverInterface &si, OsiCuts &cs)
 {
   struct Item {
     int column;
@@ -50,12 +49,11 @@ CglKnapsackCover::generatePreRootCuts(const OsiSolverInterface &si, OsiCuts &cs,
     double weight;
     double coefficient;
   };
-  PreRootStats stats = {};
-  int sampledRejected = 0;
-  int sampledAdded = 0;
   const int cutLimit = 1000;
   const int rowLimit = 100000;
-  const double start = CoinWallclockTime();
+  const CoinBigIndex elementLimit = 10000000;
+  CoinBigIndex elementsScanned = 0;
+  int usefulCuts = 0;
   const CoinPackedMatrix *matrix = si.getMatrixByRow();
   const CoinBigIndex *starts = matrix->getVectorStarts();
   const int *lengths = matrix->getVectorLengths();
@@ -69,32 +67,19 @@ CglKnapsackCover::generatePreRootCuts(const OsiSolverInterface &si, OsiCuts &cs,
   std::vector<double> cutCoefficient(si.getNumCols(), 0.0);
 
   for (int row = 0; row < si.getNumRows(); ++row) {
-    if (row >= rowLimit) {
-      stats.rowLimitReached = true;
-      break;
-    }
-    if (timeLimit >= 0.0 && CoinWallclockTime() - start >= timeLimit) {
-      stats.timeLimitReached = true;
-      break;
-    }
-    ++stats.rowsScanned;
+    if (row >= rowLimit || lengths[row] > elementLimit - elementsScanned)
+      return false;
+    elementsScanned += lengths[row];
     const bool hasUpper = rowUpper[row] < infinity;
     const bool hasLower = rowLower[row] > -infinity;
-    if (hasUpper == hasLower) {
-      ++stats.skippedTwoSided;
+    if (hasUpper == hasLower)
       continue;
-    }
     const double sign = hasUpper ? 1.0 : -1.0;
     long double rhs = hasUpper ? rowUpper[row] : -rowLower[row];
     long double magnitude = std::fabs(rhs);
     std::vector<Item> items;
     bool eligible = std::isfinite(rhs);
     for (CoinBigIndex k = starts[row]; eligible && k < starts[row] + lengths[row]; ++k) {
-      if ((k - starts[row]) % 1024 == 0 && timeLimit >= 0.0 &&
-          CoinWallclockTime() - start >= timeLimit) {
-        stats.timeLimitReached = true;
-        break;
-      }
       const int col = columns[k];
       const double value = sign * elements[k];
       if (!std::isfinite(value)) {
@@ -117,7 +102,6 @@ CglKnapsackCover::generatePreRootCuts(const OsiSolverInterface &si, OsiCuts &cs,
         Item item = { col, std::fabs(value), value < 0.0 };
         items.push_back(item);
         if (items.size() > static_cast<size_t>(maxInKnapsack_)) {
-          ++stats.longRows;
           eligible = false;
           break;
         }
@@ -125,15 +109,11 @@ CglKnapsackCover::generatePreRootCuts(const OsiSolverInterface &si, OsiCuts &cs,
           rhs += item.weight;
         magnitude += item.weight;
       } else {
-        ++stats.skippedNonbinary;
         eligible = false;
       }
     }
-    if (stats.timeLimitReached)
-      break;
     if (!eligible || items.size() < 2)
       continue;
-    ++stats.eligibleRows;
     rhs += knapsackCapacityMargin + 64.0L * DBL_EPSILON * (1.0L + magnitude);
     if (!std::isfinite(rhs) || rhs <= 0.0 || rhs >= infinity)
       continue;
@@ -141,35 +121,6 @@ CglKnapsackCover::generatePreRootCuts(const OsiSolverInterface &si, OsiCuts &cs,
     std::sort(items.begin(), items.end(), [](const Item &a, const Item &b) {
       return a.weight == b.weight ? a.column < b.column : a.weight > b.weight;
     });
-    const int bucket = items.size() <= 5 ? 0 : items.size() <= 10 ? 1 :
-      items.size() <= 20 ? 2 : items.size() <= 35 ? 3 : 4;
-    ++stats.buckets[bucket][0];
-    PreRootFeature feature = {};
-    feature.row = row;
-    feature.terms = static_cast<int>(items.size());
-    feature.capacity = capacity;
-    feature.minWeight = items.back().weight;
-    feature.maxWeight = items.front().weight;
-    long double normalizedSum = 0.0, normalizedSquares = 0.0;
-    for (size_t j = 0; j < items.size(); ++j) {
-      const long double weight = items[j].weight / feature.maxWeight;
-      normalizedSum += weight;
-      normalizedSquares += weight * weight;
-      feature.complemented += items[j].complemented;
-      feature.objectiveTerms += si.getObjCoefficients()[items[j].column] != 0.0;
-    }
-    const long double mean = normalizedSum / items.size();
-    feature.weightCv = std::sqrt(std::max(0.0L, normalizedSquares / items.size() - mean * mean)) / mean;
-    const auto record = [&](const char *outcome, bool added) {
-      feature.outcome = outcome;
-      if (added ? sampledAdded < 256 : sampledRejected < 64) {
-        stats.features.push_back(feature);
-        if (added)
-          ++sampledAdded;
-        else
-          ++sampledRejected;
-      }
-    };
     CoinPackedVector cover, remainder;
     long double sum = 0.0;
     size_t i = 0;
@@ -178,24 +129,14 @@ CglKnapsackCover::generatePreRootCuts(const OsiSolverInterface &si, OsiCuts &cs,
       sum += items[i].weight;
       ++i;
     }
-    feature.coverTerms = cover.getNumElements();
-    feature.excessRatio = static_cast<double>((sum - capacity) / capacity);
-    if (sum <= capacity + epsilon2_ || cover.getNumElements() < 2) {
-      ++stats.noCover;
-      record("no_cover", false);
+    if (sum <= capacity + epsilon2_ || cover.getNumElements() < 2)
       continue;
-    }
     for (; i < items.size(); ++i)
       remainder.insert(items[i].column, items[i].weight);
-    ++stats.covers;
-    ++stats.buckets[bucket][1];
     CoinPackedVector cut;
     if (remainder.getNumElements()) {
-      if (!liftCoverCut(capacity, static_cast<int>(items.size()), cover, remainder, cut)) {
-        ++stats.liftingFailed;
-        record("lifting_failed", false);
+      if (!liftCoverCut(capacity, static_cast<int>(items.size()), cover, remainder, cut, false))
         continue;
-      }
     } else {
       cut.setConstant(cover.getNumElements(), cover.getIndices(), 1.0);
     }
@@ -205,12 +146,8 @@ CglKnapsackCover::generatePreRootCuts(const OsiSolverInterface &si, OsiCuts &cs,
       if (!std::isfinite(cut.getElements()[j]) || cut.getElements()[j] < 0.0)
         finiteCut = false;
     }
-    if (!finiteCut) {
-      ++stats.invalidCut;
-      record("invalid_cut", false);
+    if (!finiteCut)
       continue;
-    }
-    feature.cutTerms = cut.getNumElements();
     for (int j = 0; j < cut.getNumElements(); ++j)
       cutCoefficient[cut.getIndices()[j]] = cut.getElements()[j];
     std::vector<Ratio> ratios;
@@ -233,12 +170,8 @@ CglKnapsackCover::generatePreRootCuts(const OsiSolverInterface &si, OsiCuts &cs,
     }
     for (int j = 0; j < cut.getNumElements(); ++j)
       cutCoefficient[cut.getIndices()[j]] = 0.0;
-    feature.localViolation = maximum - (cover.getNumElements() - 1.0);
-    if (maximum <= cover.getNumElements() - 1.0 + epsilon2_) {
-      ++stats.locallyRedundant;
-      record("locally_redundant", false);
+    if (maximum <= cover.getNumElements() - 1.0 + epsilon2_)
       continue;
-    }
 
     double cutRhs = cover.getNumElements() - 1.0;
     for (size_t j = 0; j < items.size(); ++j) {
@@ -255,19 +188,11 @@ CglKnapsackCover::generatePreRootCuts(const OsiSolverInterface &si, OsiCuts &cs,
     rowCut.setUb(cutRhs);
     const int before = cs.sizeRowCuts();
     cs.insertIfNotDuplicate(rowCut);
-    stats.usefulCuts += cs.sizeRowCuts() - before;
-    const bool added = cs.sizeRowCuts() > before;
-    if (added)
-      ++stats.buckets[bucket][2];
-    else
-      ++stats.duplicates;
-    record(added ? "added" : "duplicate", added);
-    if (stats.usefulCuts >= cutLimit) {
-      stats.cutLimitReached = row + 1 < si.getNumRows();
-      break;
-    }
+    usefulCuts += cs.sizeRowCuts() - before;
+    if (usefulCuts >= cutLimit)
+      return row + 1 == si.getNumRows();
   }
-  return stats;
+  return true;
 }
 
 void CglKnapsackCover::generateCuts(const OsiSolverInterface& si, OsiCuts& cs,
@@ -3735,8 +3660,12 @@ CglKnapsackCover::liftCoverCut(
       int nRowElem,
       CoinPackedVector & cover,
       CoinPackedVector & remainder,
-      CoinPackedVector & cut)
+      CoinPackedVector & cut,
+      bool useGub)
 {
+#ifndef GUBCOVER
+  (void)useGub;
+#endif
   int i;
   int  goodCut=1;
   // Given knapsack ax <=b, and a cover (e.g. cover corresponds to {0,...,nCover-1})
@@ -3869,7 +3798,7 @@ CglKnapsackCover::liftCoverCut(
   delete [] mu;
 
 #ifdef GUBCOVER
-  if (goodCut&&numberCliques_) {
+  if (useGub&&goodCut&&numberCliques_) {
     int n = cut.getNumElements();
     const int * ind3;
     const double * els3;
