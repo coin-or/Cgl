@@ -249,5 +249,39 @@ CglProbingUnitTest(
     }
   }
 
+  // Big-M row x - M*y <= -2M with x >= 0 continuous and y integer in [2,3],
+  // plus y + b <= 3 with b binary (from coin-or/Cbc#828).  x = 0, y = 2,
+  // b = 1 is feasible.  Probing y down to 2 updates the first row's minimum
+  // activity from -3M to -2M with a rounding error of -1.2e-7.  That gave x
+  // an upper bound below its lower bound by more than the primal tolerance,
+  // so probing took y <= 2 as infeasible, fixed y to 3 and then b to 0.
+  {
+    const double M = 425403925.2;
+    int rowIndex[] = { 0, 0, 1, 1 };
+    int colIndex[] = { 0, 1, 1, 2 };
+    double elements[] = { 1.0, -M, 1.0, 1.0 };
+    CoinPackedMatrix matrix(true, rowIndex, colIndex, elements, 4);
+    double colLower[] = { 0.0, 2.0, 0.0 };
+    double colUpper[] = { M, 3.0, 1.0 };
+    double objective[] = { 0.0, 1.0, -0.5 };
+    double rowLower[] = { -COIN_DBL_MAX, -COIN_DBL_MAX };
+    double rowUpper[] = { -2.0 * M, 3.0 };
+    OsiSolverInterface *siP = baseSiP->clone();
+    siP->loadProblem(matrix, colLower, colUpper, objective, rowLower, rowUpper);
+    siP->setInteger(1);
+    siP->setInteger(2);
+    siP->initialSolve();
+    assert(siP->isProvenOptimal());
+    OsiCuts osicuts;
+    CglProbing test3;
+    test3.generateCuts(*siP, osicuts);
+    const double feasible[] = { 0.0, 2.0, 1.0 };
+    for (int i = 0; i < osicuts.sizeColCuts(); i++)
+      assert(osicuts.colCut(i).consistent() && !osicuts.colCut(i).violated(feasible));
+    for (int i = 0; i < osicuts.sizeRowCuts(); i++)
+      assert(osicuts.rowCut(i).violated(feasible) <= 1.0e-7);
+    delete siP;
+  }
+
 }
 

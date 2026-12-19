@@ -4534,6 +4534,10 @@ int CglProbing::probe(const OsiSolverInterface &si,
                 notFeasible = true;
                 break;
               } else {
+                // Slack within tolerance is rounding error in minR/maxR
+                // (big coefficients): count the row as tight, or the bounds
+                // derived from it cross and the probe looks infeasible.
+                rowUp2 = std::max(rowUp2, 0.0);
                 if (rowUp2 + largestNegativeInRow[irow] > 0)
                   doRowUpN = false;
                 if (rowUp2 - largestPositiveInRow[irow] > 0)
@@ -4556,6 +4560,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                 notFeasible = true;
                 break;
               } else {
+                rowLo2 = std::min(rowLo2, 0.0);
                 if (rowLo2 - largestNegativeInRow[irow] < 0)
                   doRowLoN = false;
                 if (rowLo2 + largestPositiveInRow[irow] < 0)
@@ -12018,6 +12023,10 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                 notFeasible = true;
                 break;
               } else {
+                // Slack within tolerance is rounding error in minR/maxR
+                // (big coefficients): count the row as tight, or the bounds
+                // derived from it cross and the probe looks infeasible.
+                rowUp2 = std::max(rowUp2, 0.0);
                 if (rowUp2 + largestNegativeInRow[irow] > 0)
                   doRowUpN = false;
                 if (rowUp2 - largestPositiveInRow[irow] > 0)
@@ -12040,6 +12049,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                 notFeasible = true;
                 break;
               } else {
+                rowLo2 = std::min(rowLo2, 0.0);
                 if (rowLo2 - largestNegativeInRow[irow] < 0)
                   doRowLoN = false;
                 if (rowLo2 + largestPositiveInRow[irow] < 0)
