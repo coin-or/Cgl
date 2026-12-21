@@ -79,12 +79,12 @@ cd $curr_dir
 #                            COIN-OR components                             #
 #############################################################################
 
-AC_COIN_CHK_PKG(CoinUtils,[CglLib CglUnitTest])
+AC_COIN_CHK_PKG(CoinUtils,[CglLib CglLibPublic CglUnitTest])
 if test $coin_has_coinutils != yes ; then
   AC_MSG_ERROR([Required package CoinUtils not available.])
 fi
 
-AC_COIN_CHK_PKG(Osi,[CglLib CglUnitTest])
+AC_COIN_CHK_PKG(Osi,[CglLib CglLibPublic CglUnitTest])
 if test $coin_has_osi != yes ; then
   AC_MSG_ERROR([Required package Osi not available.])
 fi
@@ -114,6 +114,7 @@ fi
 
 AC_COIN_FINALIZE_FLAGS(CglLib)
 CGLLIB_CFLAGS="-I\$(top_srcdir)/src/CglCommon $CGLLIB_CFLAGS"
+AC_COIN_FINALIZE_FLAGS([CglLibPublic],[skipexport])
 
 #############################################################################
 #                       Solvers for unittesting                             #

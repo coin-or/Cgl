@@ -203,6 +203,11 @@ AWK = @AWK@
 CC = @CC@
 CCDEPMODE = @CCDEPMODE@
 CFLAGS = @CFLAGS@
+CGLLIBPUBLIC_CFLAGS = @CGLLIBPUBLIC_CFLAGS@
+CGLLIBPUBLIC_CFLAGS_NOPC = @CGLLIBPUBLIC_CFLAGS_NOPC@
+CGLLIBPUBLIC_LFLAGS = @CGLLIBPUBLIC_LFLAGS@
+CGLLIBPUBLIC_LFLAGS_NOPC = @CGLLIBPUBLIC_LFLAGS_NOPC@
+CGLLIBPUBLIC_PCFILES = @CGLLIBPUBLIC_PCFILES@
 CGLLIB_CFLAGS = @CGLLIB_CFLAGS@
 CGLLIB_CFLAGS_NOPC = @CGLLIB_CFLAGS_NOPC@
 CGLLIB_LFLAGS = @CGLLIB_LFLAGS@
@@ -404,7 +409,7 @@ clean-noinstPROGRAMS:
 	$(am__rm_f) $(noinst_PROGRAMS)
 	test -z "$(EXEEXT)" || $(am__rm_f) $(noinst_PROGRAMS:$(EXEEXT)=)
 
-knapsack-experimental-test$(EXEEXT): $(knapsack_experimental_test_OBJECTS) $(knapsack_experimental_test_DEPENDENCIES) $(EXTRA_knapsack_experimental_test_DEPENDENCIES)
+knapsack-experimental-test$(EXEEXT): $(knapsack_experimental_test_OBJECTS) $(knapsack_experimental_test_DEPENDENCIES) $(EXTRA_knapsack_experimental_test_DEPENDENCIES) 
 	@rm -f knapsack-experimental-test$(EXEEXT)
 	$(AM_V_CXXLD)$(CXXLINK) $(knapsack_experimental_test_OBJECTS) $(knapsack_experimental_test_LDADD) $(LIBS)
 
