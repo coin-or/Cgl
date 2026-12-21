@@ -1958,12 +1958,24 @@ int CglProbing::gutsOfGenerateCuts(const OsiSolverInterface &si,
       if ((rowLength[i] > maxElements && i < nRealRows) || (rowLower[i] < -1.0e20 && rowUpper[i] > 1.0e20)) {
         which[nDelete++] = i;
       } else {
+	// but also rows with range of elements >1.0e7
+        CoinBigIndex start = rowStart[i];
+        CoinBigIndex end = start + rowLength[i];
+	double smallest = COIN_DBL_MAX;
+	double largest = 0.0;
+        for (CoinBigIndex j = start; j < end; j++) {
+          double value=fabs(elements[j]);
+	  smallest = std::min(smallest,value);
+	  largest = std::max(largest,value);
+	}
+	if (largest>1.0e6 && largest>1.0e7*smallest) {
+	  which[nDelete++] = i;
+	  continue;
+	}
 #ifdef OUTRUBBISH
         // out all rows with infinite plus and minus
         int nPlus = rowUpper[i] > -large ? 0 : 1;
         int nMinus = rowLower[i] < large ? 0 : 1;
-        CoinBigIndex start = rowStart[i];
-        CoinBigIndex end = start + rowLength[i];
         for (CoinBigIndex j = start; j < end; j++) {
           int iColumn = column[j];
           if (colUpper[iColumn] > large) {

@@ -2297,6 +2297,15 @@ CglPreProcess::preProcessNonDefault(OsiSolverInterface &model,
     int presolveActions = basePresolveActions(tuning);
     if ((tuning & 512) != 0)
       presolveActions |= 0x4000;
+    // switch off some actions if SOS etc
+    if (prohibited_) {
+      for (int i=0;i<startModel_->getNumCols();i++) {
+	if (prohibited_[i]) {
+	  presolveActions &= ~0x4000;
+	  break;
+	}
+      }
+    }
     // Do not allow all +1 to be tampered with
     //if (allPlusOnes)
     //presolveActions |= 2;
