@@ -811,6 +811,13 @@ private:
   int numberCuts_;
   int lastHash_;
 };
+
+#ifdef CGL_HAS_PAPILO
+/** Set up the PaPILO presolve for the next preprocessing done by process
+    (Cbc's -preprocess papilo and its variants): pOptions & 7 is the number
+    of threads and pOptions / 8 the presolve type (0 turns PaPILO off). */
+CGLLIB_EXPORT void zapPapilo(int pOptions, CglPreProcess *process);
+#endif
 #endif
 
 /* vi: softtabstop=2 shiftwidth=2 expandtab tabstop=2
