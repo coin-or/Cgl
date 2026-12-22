@@ -16,6 +16,10 @@
 /* Release Version number of project */
 #define CGL_VERSION_RELEASE 9999
 
+/* Define to 1 if CglPreProcess can use PaPILO (configure sets it when it
+   finds PaPILO and Clp) */
+/* #undef CGL_HAS_PAPILO */
+
 #ifndef CGLLIB_EXPORT
 #if defined(_WIN32) && defined(DLL_EXPORT)
 #define CGLLIB_EXPORT __declspec(dllimport)

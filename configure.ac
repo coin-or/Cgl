@@ -95,16 +95,14 @@ AC_COIN_CHK_PKG(OsiClp,[CglLib CglUnitTest],[osi-clp])
 
 # PaPILO can be used as a presolver by CglPreProcess (Cbc's -preprocess papilo
 # and its variants). Get it from ThirdParty-Papilo. The code in CglPreProcess
-# also needs Clp, so without Clp PaPILO is not used.
-AC_COIN_CHK_PKG(Papilo,,[coinpapilo])
-if test $coin_has_papilo = yes ; then
-  if test $coin_has_clp = yes ; then
-    CGLLIB_PCFILES="$papilo_pcfiles $CGLLIB_PCFILES"
-    CGLLIB_LFLAGS="$papilo_lflags $CGLLIB_LFLAGS"
-    CGLLIB_CFLAGS="$papilo_cflags $CGLLIB_CFLAGS"
-  else
-    AC_MSG_WARN([PaPILO is available, but CglPreProcess can use it only with Clp, so it is not used.])
-  fi
+# also needs Clp, so without Clp PaPILO is skipped. CGL_HAS_PAPILO is in the
+# installed config_cgl.h, so it tells users of Cgl (Cbc) whether
+# CglPreProcess provides the PaPILO presolver.
+if test $coin_has_clp = yes ; then
+  AC_COIN_CHK_PKG(Papilo,[CglLib],[coinpapilo])
+else
+  AC_MSG_NOTICE([CglPreProcess can use PaPILO only with Clp, so PaPILO is skipped.])
+  AM_CONDITIONAL(COIN_HAS_PAPILO, false)
 fi
 
 # Finalize libs and cflags for building CglLib components, then add one
