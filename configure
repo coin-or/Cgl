@@ -693,6 +693,8 @@ COIN_HAS_OSIGLPK_FALSE
 COIN_HAS_OSIGLPK_TRUE
 COIN_HAS_OSICPX_FALSE
 COIN_HAS_OSICPX_TRUE
+CGLLIBPUBLIC_CFLAGS_NOPC
+CGLLIBPUBLIC_LFLAGS_NOPC
 CGLLIB_CFLAGS_NOPC
 CGLLIB_LFLAGS_NOPC
 COIN_HAS_PAPILO_FALSE
@@ -708,6 +710,9 @@ COIN_HAS_COINUTILS_TRUE
 CGLUNITTEST_PCFILES
 CGLUNITTEST_CFLAGS
 CGLUNITTEST_LFLAGS
+CGLLIBPUBLIC_PCFILES
+CGLLIBPUBLIC_CFLAGS
+CGLLIBPUBLIC_LFLAGS
 CGLLIB_PCFILES
 CGLLIB_CFLAGS
 CGLLIB_LFLAGS
@@ -19558,6 +19563,9 @@ printf %s "checking for package CoinUtils... " >&6; }
 
 
 
+
+
+
   coin_has_coinutils=noInfo
   if test x"$COIN_SKIP_PROJECTS" != x ; then
     for pkg in `echo $COIN_SKIP_PROJECTS | tr '[:upper:]' '[:lower:]'` ; do
@@ -19778,6 +19786,9 @@ printf "%s\n" "#define CGL_HAS_COINUTILS 1" >>confdefs.h
     CGLLIB_PCFILES="$coinutils_pcfiles $CGLLIB_PCFILES"
        CGLLIB_LFLAGS="$coinutils_lflags $CGLLIB_LFLAGS"
        CGLLIB_CFLAGS="$coinutils_cflags $CGLLIB_CFLAGS"
+      CGLLIBPUBLIC_PCFILES="$coinutils_pcfiles $CGLLIBPUBLIC_PCFILES"
+       CGLLIBPUBLIC_LFLAGS="$coinutils_lflags $CGLLIBPUBLIC_LFLAGS"
+       CGLLIBPUBLIC_CFLAGS="$coinutils_cflags $CGLLIBPUBLIC_CFLAGS"
       CGLUNITTEST_PCFILES="$coinutils_pcfiles $CGLUNITTEST_PCFILES"
        CGLUNITTEST_LFLAGS="$coinutils_lflags $CGLUNITTEST_LFLAGS"
        CGLUNITTEST_CFLAGS="$coinutils_cflags $CGLUNITTEST_CFLAGS"
@@ -19799,6 +19810,9 @@ fi
 
   { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for package Osi" >&5
 printf %s "checking for package Osi... " >&6; }
+
+
+
 
 
 
@@ -20030,6 +20044,9 @@ printf "%s\n" "#define CGL_HAS_OSI 1" >>confdefs.h
     CGLLIB_PCFILES="$osi_pcfiles $CGLLIB_PCFILES"
        CGLLIB_LFLAGS="$osi_lflags $CGLLIB_LFLAGS"
        CGLLIB_CFLAGS="$osi_cflags $CGLLIB_CFLAGS"
+      CGLLIBPUBLIC_PCFILES="$osi_pcfiles $CGLLIBPUBLIC_PCFILES"
+       CGLLIBPUBLIC_LFLAGS="$osi_lflags $CGLLIBPUBLIC_LFLAGS"
+       CGLLIBPUBLIC_CFLAGS="$osi_cflags $CGLLIBPUBLIC_CFLAGS"
       CGLUNITTEST_PCFILES="$osi_pcfiles $CGLUNITTEST_PCFILES"
        CGLUNITTEST_LFLAGS="$osi_lflags $CGLUNITTEST_LFLAGS"
        CGLUNITTEST_CFLAGS="$osi_cflags $CGLUNITTEST_CFLAGS"
@@ -20811,26 +20828,6 @@ printf "%s\n" "$as_me: FINALIZE_FLAGS for CglLib:" >&6;}
         CGLLIB_LFLAGS="$temp_LFLAGS ${CGLLIB_LFLAGS}"
       fi
 
-      # setup XYZ_EXPORT symbol for library users
-      libexport_attribute=
-      if test "$enable_shared" = yes ; then
-        case $build_os in
-          cygwin* | mingw* | msys* | cegcc* )
-            libexport_attribute="__declspec(dllimport)"
-            if test "$enable_static" = yes ; then
-              as_fn_error $? "Cannot do DLL and static LIB builds simultaneously. Do not add --enable-static without --disable-shared." "$LINENO" 5
-            fi
-          ;;
-        esac
-      fi
-
-printf "%s\n" "#define CGLLIB_EXPORT $libexport_attribute" >>confdefs.h
-
-
-      # add -DXYZ_BUILD to XYZ_CFLAGS
-      CGLLIB_CFLAGS="${CGLLIB_CFLAGS} -DCGLLIB_BUILD"
-
-      # Define BUILDTOOLS_DEBUG to enable debugging output
       if test "$BUILDTOOLS_DEBUG" = 1 ; then
         { printf "%s\n" "$as_me:${as_lineno-$LINENO}: CGLLIB_LFLAGS_NOPC: \"${CGLLIB_LFLAGS_NOPC}\"" >&5
 printf "%s\n" "$as_me: CGLLIB_LFLAGS_NOPC: \"${CGLLIB_LFLAGS_NOPC}\"" >&6;}
@@ -20845,7 +20842,57 @@ printf "%s\n" "$as_me: CGLLIB_CFLAGS: \"${CGLLIB_CFLAGS}\"" >&6;}
       fi
 
 
+    libexport_attribute=
+    if test "$enable_shared" = yes ; then
+      case $build_os in
+        cygwin* | mingw* | msys* | cegcc* )
+          libexport_attribute="__declspec(dllimport)"
+          if test "$enable_static" = yes ; then
+            as_fn_error $? "Cannot do DLL and static LIB builds simultaneously. Do not add --enable-static without --disable-shared." "$LINENO" 5
+          fi
+        ;;
+      esac
+    fi
+
+
+printf "%s\n" "#define CGLLIB_EXPORT $libexport_attribute" >>confdefs.h
+
+      CGLLIB_CFLAGS="${CGLLIB_CFLAGS} -DCGLLIB_BUILD"
+
+
+
 CGLLIB_CFLAGS="-I\$(top_srcdir)/src/CglCommon $CGLLIB_CFLAGS"
+
+   if test "$BUILDTOOLS_DEBUG" = 1 ; then
+        { printf "%s\n" "$as_me:${as_lineno-$LINENO}: FINALIZE_FLAGS for CglLibPublic:" >&5
+printf "%s\n" "$as_me: FINALIZE_FLAGS for CglLibPublic:" >&6;}
+      fi
+      CGLLIBPUBLIC_LFLAGS_NOPC=$CGLLIBPUBLIC_LFLAGS
+
+      CGLLIBPUBLIC_CFLAGS_NOPC=$CGLLIBPUBLIC_CFLAGS
+
+      if test -n "${CGLLIBPUBLIC_PCFILES}" ; then
+        temp_CFLAGS=`PKG_CONFIG_PATH="$COIN_PKG_CONFIG_PATH" $PKG_CONFIG --cflags ${CGLLIBPUBLIC_PCFILES}`
+        temp_LFLAGS=`PKG_CONFIG_PATH="$COIN_PKG_CONFIG_PATH" $PKG_CONFIG --libs $pkg_static ${CGLLIBPUBLIC_PCFILES}`
+        CGLLIBPUBLIC_CFLAGS="$temp_CFLAGS ${CGLLIBPUBLIC_CFLAGS}"
+        CGLLIBPUBLIC_LFLAGS="$temp_LFLAGS ${CGLLIBPUBLIC_LFLAGS}"
+      fi
+
+      if test "$BUILDTOOLS_DEBUG" = 1 ; then
+        { printf "%s\n" "$as_me:${as_lineno-$LINENO}: CGLLIBPUBLIC_LFLAGS_NOPC: \"${CGLLIBPUBLIC_LFLAGS_NOPC}\"" >&5
+printf "%s\n" "$as_me: CGLLIBPUBLIC_LFLAGS_NOPC: \"${CGLLIBPUBLIC_LFLAGS_NOPC}\"" >&6;}
+        { printf "%s\n" "$as_me:${as_lineno-$LINENO}: CGLLIBPUBLIC_CFLAGS_NOPC: \"${CGLLIBPUBLIC_CFLAGS_NOPC}\"" >&5
+printf "%s\n" "$as_me: CGLLIBPUBLIC_CFLAGS_NOPC: \"${CGLLIBPUBLIC_CFLAGS_NOPC}\"" >&6;}
+        { printf "%s\n" "$as_me:${as_lineno-$LINENO}: adding \"${CGLLIBPUBLIC_PCFILES}\"" >&5
+printf "%s\n" "$as_me: adding \"${CGLLIBPUBLIC_PCFILES}\"" >&6;}
+        { printf "%s\n" "$as_me:${as_lineno-$LINENO}: CGLLIBPUBLIC_LFLAGS: \"${CGLLIBPUBLIC_LFLAGS}\"" >&5
+printf "%s\n" "$as_me: CGLLIBPUBLIC_LFLAGS: \"${CGLLIBPUBLIC_LFLAGS}\"" >&6;}
+        { printf "%s\n" "$as_me:${as_lineno-$LINENO}: CGLLIBPUBLIC_CFLAGS: \"${CGLLIBPUBLIC_CFLAGS}\"" >&5
+printf "%s\n" "$as_me: CGLLIBPUBLIC_CFLAGS: \"${CGLLIBPUBLIC_CFLAGS}\"" >&6;}
+      fi
+
+
+
 
 #############################################################################
 #                       Solvers for unittesting                             #
@@ -22809,26 +22856,6 @@ printf "%s\n" "$as_me: FINALIZE_FLAGS for CglUnitTest:" >&6;}
         CGLUNITTEST_LFLAGS="$temp_LFLAGS ${CGLUNITTEST_LFLAGS}"
       fi
 
-      # setup XYZ_EXPORT symbol for library users
-      libexport_attribute=
-      if test "$enable_shared" = yes ; then
-        case $build_os in
-          cygwin* | mingw* | msys* | cegcc* )
-            libexport_attribute="__declspec(dllimport)"
-            if test "$enable_static" = yes ; then
-              as_fn_error $? "Cannot do DLL and static LIB builds simultaneously. Do not add --enable-static without --disable-shared." "$LINENO" 5
-            fi
-          ;;
-        esac
-      fi
-
-printf "%s\n" "#define CGLUNITTEST_EXPORT $libexport_attribute" >>confdefs.h
-
-
-      # add -DXYZ_BUILD to XYZ_CFLAGS
-      CGLUNITTEST_CFLAGS="${CGLUNITTEST_CFLAGS} -DCGLUNITTEST_BUILD"
-
-      # Define BUILDTOOLS_DEBUG to enable debugging output
       if test "$BUILDTOOLS_DEBUG" = 1 ; then
         { printf "%s\n" "$as_me:${as_lineno-$LINENO}: CGLUNITTEST_LFLAGS_NOPC: \"${CGLUNITTEST_LFLAGS_NOPC}\"" >&5
 printf "%s\n" "$as_me: CGLUNITTEST_LFLAGS_NOPC: \"${CGLUNITTEST_LFLAGS_NOPC}\"" >&6;}
@@ -22841,6 +22868,25 @@ printf "%s\n" "$as_me: CGLUNITTEST_LFLAGS: \"${CGLUNITTEST_LFLAGS}\"" >&6;}
         { printf "%s\n" "$as_me:${as_lineno-$LINENO}: CGLUNITTEST_CFLAGS: \"${CGLUNITTEST_CFLAGS}\"" >&5
 printf "%s\n" "$as_me: CGLUNITTEST_CFLAGS: \"${CGLUNITTEST_CFLAGS}\"" >&6;}
       fi
+
+
+    libexport_attribute=
+    if test "$enable_shared" = yes ; then
+      case $build_os in
+        cygwin* | mingw* | msys* | cegcc* )
+          libexport_attribute="__declspec(dllimport)"
+          if test "$enable_static" = yes ; then
+            as_fn_error $? "Cannot do DLL and static LIB builds simultaneously. Do not add --enable-static without --disable-shared." "$LINENO" 5
+          fi
+        ;;
+      esac
+    fi
+
+
+printf "%s\n" "#define CGLUNITTEST_EXPORT $libexport_attribute" >>confdefs.h
+
+      CGLUNITTEST_CFLAGS="${CGLUNITTEST_CFLAGS} -DCGLUNITTEST_BUILD"
+
 
 
 
