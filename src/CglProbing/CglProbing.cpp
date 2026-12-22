@@ -4546,6 +4546,10 @@ int CglProbing::probe(const OsiSolverInterface &si,
                 notFeasible = true;
                 break;
               } else {
+                // Slack within tolerance is rounding error in minR/maxR
+                // (big coefficients): count the row as tight, or the bounds
+                // derived from it cross and the probe looks infeasible.
+                rowUp2 = std::max(rowUp2, 0.0);
                 if (rowUp2 + largestNegativeInRow[irow] > 0)
                   doRowUpN = false;
                 if (rowUp2 - largestPositiveInRow[irow] > 0)
@@ -4568,6 +4572,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                 notFeasible = true;
                 break;
               } else {
+                rowLo2 = std::min(rowLo2, 0.0);
                 if (rowLo2 - largestNegativeInRow[irow] < 0)
                   doRowLoN = false;
                 if (rowLo2 + largestPositiveInRow[irow] < 0)
@@ -4696,7 +4701,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                           if (minR[krow] > -1.0e10)
                             minR[krow] += value * moveUp;
                           if (krow == irow)
-                            rowUp2 = rowUp - minR[irow];
+                            rowUp2 = std::max(rowUp - minR[irow], 0.0);
                           if (minR[krow] > rowUpper[krow] + 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             break;
@@ -4706,7 +4711,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                           if (maxR[krow] < 1.0e10)
                             maxR[krow] += value * moveUp;
                           if (krow == irow)
-                            rowLo2 = rowLo - maxR[irow];
+                            rowLo2 = std::min(rowLo - maxR[irow], 0.0);
                           if (maxR[krow] < rowLower[krow] - 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             break;
@@ -4765,7 +4770,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                           if (minR[krow] > -1.0e10)
                             minR[krow] += value * moveDown;
                           if (krow == irow)
-                            rowUp2 = rowUp - minR[irow];
+                            rowUp2 = std::max(rowUp - minR[irow], 0.0);
                           if (minR[krow] > rowUpper[krow] + 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -4776,7 +4781,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                           if (maxR[krow] < 1.0e10)
                             maxR[krow] += value * moveDown;
                           if (krow == irow)
-                            rowLo2 = rowLo - maxR[irow];
+                            rowLo2 = std::min(rowLo - maxR[irow], 0.0);
                           if (maxR[krow] < rowLower[krow] - 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -4881,7 +4886,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                           if (minR[krow] > -1.0e10)
                             minR[krow] += value * moveUp;
                           if (krow == irow)
-                            rowUp2 = rowUp - minR[irow];
+                            rowUp2 = std::max(rowUp - minR[irow], 0.0);
                           if (minR[krow] > rowUpper[krow] + 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -4892,7 +4897,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                           if (maxR[krow] < 1.0e10)
                             maxR[krow] += value * moveUp;
                           if (krow == irow)
-                            rowLo2 = rowLo - maxR[irow];
+                            rowLo2 = std::min(rowLo - maxR[irow], 0.0);
                           if (maxR[krow] < rowLower[krow] - 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -4997,7 +5002,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                           if (minR[krow] > -1.0e10)
                             minR[krow] += value * moveDown;
                           if (krow == irow)
-                            rowUp2 = rowUp - minR[irow];
+                            rowUp2 = std::max(rowUp - minR[irow], 0.0);
                           if (minR[krow] > rowUpper[krow] + 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -5008,7 +5013,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                           if (maxR[krow] < 1.0e10)
                             maxR[krow] += value * moveDown;
                           if (krow == irow)
-                            rowLo2 = rowLo - maxR[irow];
+                            rowLo2 = std::min(rowLo - maxR[irow], 0.0);
                           if (maxR[krow] < rowLower[krow] - 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -5141,7 +5146,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                           if (minR[krow] > -1.0e10)
                             minR[krow] += value * moveUp;
                           if (krow == irow)
-                            rowUp2 = rowUp - minR[irow];
+                            rowUp2 = std::max(rowUp - minR[irow], 0.0);
                           if (minR[krow] > rowUpper[krow] + 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -5152,7 +5157,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                           if (maxR[krow] < 1.0e10)
                             maxR[krow] += value * moveUp;
                           if (krow == irow)
-                            rowLo2 = rowLo - maxR[irow];
+                            rowLo2 = std::min(rowLo - maxR[irow], 0.0);
                           if (maxR[krow] < rowLower[krow] - 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -5212,7 +5217,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                           if (minR[krow] > -1.0e10)
                             minR[krow] += value * moveDown;
                           if (krow == irow)
-                            rowUp2 = rowUp - minR[irow];
+                            rowUp2 = std::max(rowUp - minR[irow], 0.0);
                           if (minR[krow] > rowUpper[krow] + 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -5223,7 +5228,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                           if (maxR[krow] < 1.0e10)
                             maxR[krow] += value * moveDown;
                           if (krow == irow)
-                            rowLo2 = rowLo - maxR[irow];
+                            rowLo2 = std::min(rowLo - maxR[irow], 0.0);
                           if (maxR[krow] < rowLower[krow] - 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -5328,7 +5333,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                           if (minR[krow] > -1.0e10)
                             minR[krow] += value * moveDown;
                           if (krow == irow)
-                            rowUp2 = rowUp - minR[irow];
+                            rowUp2 = std::max(rowUp - minR[irow], 0.0);
                           if (minR[krow] > rowUpper[krow] + 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -5339,7 +5344,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                           if (maxR[krow] < 1.0e10)
                             maxR[krow] += value * moveDown;
                           if (krow == irow)
-                            rowLo2 = rowLo - maxR[irow];
+                            rowLo2 = std::min(rowLo - maxR[irow], 0.0);
                           if (maxR[krow] < rowLower[krow] - 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -5444,7 +5449,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                           if (minR[krow] > -1.0e10)
                             minR[krow] += value * moveUp;
                           if (krow == irow)
-                            rowUp2 = rowUp - minR[irow];
+                            rowUp2 = std::max(rowUp - minR[irow], 0.0);
                           if (minR[krow] > rowUpper[krow] + 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -5455,7 +5460,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                           if (maxR[krow] < 1.0e10)
                             maxR[krow] += value * moveUp;
                           if (krow == irow)
-                            rowLo2 = rowLo - maxR[irow];
+                            rowLo2 = std::min(rowLo - maxR[irow], 0.0);
                           if (maxR[krow] < rowLower[krow] - 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -12030,6 +12035,10 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                 notFeasible = true;
                 break;
               } else {
+                // Slack within tolerance is rounding error in minR/maxR
+                // (big coefficients): count the row as tight, or the bounds
+                // derived from it cross and the probe looks infeasible.
+                rowUp2 = std::max(rowUp2, 0.0);
                 if (rowUp2 + largestNegativeInRow[irow] > 0)
                   doRowUpN = false;
                 if (rowUp2 - largestPositiveInRow[irow] > 0)
@@ -12052,6 +12061,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                 notFeasible = true;
                 break;
               } else {
+                rowLo2 = std::min(rowLo2, 0.0);
                 if (rowLo2 - largestNegativeInRow[irow] < 0)
                   doRowLoN = false;
                 if (rowLo2 + largestPositiveInRow[irow] < 0)
@@ -12180,7 +12190,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                           if (minR[krow] > -1.0e10)
                             minR[krow] += value * moveUp;
                           if (krow == irow)
-                            rowUp2 = rowUp - minR[irow];
+                            rowUp2 = std::max(rowUp - minR[irow], 0.0);
                           if (minR[krow] > rowUpper[krow] + 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             break;
@@ -12190,7 +12200,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                           if (maxR[krow] < 1.0e10)
                             maxR[krow] += value * moveUp;
                           if (krow == irow)
-                            rowLo2 = rowLo - maxR[irow];
+                            rowLo2 = std::min(rowLo - maxR[irow], 0.0);
                           if (maxR[krow] < rowLower[krow] - 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             break;
@@ -12249,7 +12259,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                           if (minR[krow] > -1.0e10)
                             minR[krow] += value * moveDown;
                           if (krow == irow)
-                            rowUp2 = rowUp - minR[irow];
+                            rowUp2 = std::max(rowUp - minR[irow], 0.0);
                           if (minR[krow] > rowUpper[krow] + 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -12260,7 +12270,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                           if (maxR[krow] < 1.0e10)
                             maxR[krow] += value * moveDown;
                           if (krow == irow)
-                            rowLo2 = rowLo - maxR[irow];
+                            rowLo2 = std::min(rowLo - maxR[irow], 0.0);
                           if (maxR[krow] < rowLower[krow] - 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -12365,7 +12375,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                           if (minR[krow] > -1.0e10)
                             minR[krow] += value * moveUp;
                           if (krow == irow)
-                            rowUp2 = rowUp - minR[irow];
+                            rowUp2 = std::max(rowUp - minR[irow], 0.0);
                           if (minR[krow] > rowUpper[krow] + 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -12376,7 +12386,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                           if (maxR[krow] < 1.0e10)
                             maxR[krow] += value * moveUp;
                           if (krow == irow)
-                            rowLo2 = rowLo - maxR[irow];
+                            rowLo2 = std::min(rowLo - maxR[irow], 0.0);
                           if (maxR[krow] < rowLower[krow] - 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -12481,7 +12491,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                           if (minR[krow] > -1.0e10)
                             minR[krow] += value * moveDown;
                           if (krow == irow)
-                            rowUp2 = rowUp - minR[irow];
+                            rowUp2 = std::max(rowUp - minR[irow], 0.0);
                           if (minR[krow] > rowUpper[krow] + 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -12492,7 +12502,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                           if (maxR[krow] < 1.0e10)
                             maxR[krow] += value * moveDown;
                           if (krow == irow)
-                            rowLo2 = rowLo - maxR[irow];
+                            rowLo2 = std::min(rowLo - maxR[irow], 0.0);
                           if (maxR[krow] < rowLower[krow] - 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -12625,7 +12635,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                           if (minR[krow] > -1.0e10)
                             minR[krow] += value * moveUp;
                           if (krow == irow)
-                            rowUp2 = rowUp - minR[irow];
+                            rowUp2 = std::max(rowUp - minR[irow], 0.0);
                           if (minR[krow] > rowUpper[krow] + 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -12636,7 +12646,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                           if (maxR[krow] < 1.0e10)
                             maxR[krow] += value * moveUp;
                           if (krow == irow)
-                            rowLo2 = rowLo - maxR[irow];
+                            rowLo2 = std::min(rowLo - maxR[irow], 0.0);
                           if (maxR[krow] < rowLower[krow] - 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -12696,7 +12706,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                           if (minR[krow] > -1.0e10)
                             minR[krow] += value * moveDown;
                           if (krow == irow)
-                            rowUp2 = rowUp - minR[irow];
+                            rowUp2 = std::max(rowUp - minR[irow], 0.0);
                           if (minR[krow] > rowUpper[krow] + 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -12707,7 +12717,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                           if (maxR[krow] < 1.0e10)
                             maxR[krow] += value * moveDown;
                           if (krow == irow)
-                            rowLo2 = rowLo - maxR[irow];
+                            rowLo2 = std::min(rowLo - maxR[irow], 0.0);
                           if (maxR[krow] < rowLower[krow] - 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -12812,7 +12822,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                           if (minR[krow] > -1.0e10)
                             minR[krow] += value * moveDown;
                           if (krow == irow)
-                            rowUp2 = rowUp - minR[irow];
+                            rowUp2 = std::max(rowUp - minR[irow], 0.0);
                           if (minR[krow] > rowUpper[krow] + 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -12823,7 +12833,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                           if (maxR[krow] < 1.0e10)
                             maxR[krow] += value * moveDown;
                           if (krow == irow)
-                            rowLo2 = rowLo - maxR[irow];
+                            rowLo2 = std::min(rowLo - maxR[irow], 0.0);
                           if (maxR[krow] < rowLower[krow] - 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -12928,7 +12938,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                           if (minR[krow] > -1.0e10)
                             minR[krow] += value * moveUp;
                           if (krow == irow)
-                            rowUp2 = rowUp - minR[irow];
+                            rowUp2 = std::max(rowUp - minR[irow], 0.0);
                           if (minR[krow] > rowUpper[krow] + 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
@@ -12939,7 +12949,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
                           if (maxR[krow] < 1.0e10)
                             maxR[krow] += value * moveUp;
                           if (krow == irow)
-                            rowLo2 = rowLo - maxR[irow];
+                            rowLo2 = std::min(rowLo - maxR[irow], 0.0);
                           if (maxR[krow] < rowLower[krow] - 1.0e-5) {
                             colUpper[kcol] = -1.0e50; /* force infeasible */
                             columnGap[kcol] = -1.0e50;
