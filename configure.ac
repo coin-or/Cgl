@@ -98,14 +98,11 @@ AC_COIN_CHK_PKG(OsiClp,[CglLib CglUnitTest],[osi-clp])
 # also needs Clp, so without Clp PaPILO is skipped. CGL_HAS_PAPILO is in the
 # installed config_cgl.h, so it tells users of Cgl (Cbc) whether
 # CglPreProcess provides the PaPILO presolver.
-if test $coin_has_clp != yes ; then
+if test $coin_has_clp = yes ; then
+  AC_COIN_CHK_PKG(Papilo,[CglLib],[coinpapilo])
+else
   AC_MSG_NOTICE([CglPreProcess can use PaPILO only with Clp, so PaPILO is skipped.])
-  cgl_save_skip_projects="$COIN_SKIP_PROJECTS"
-  COIN_SKIP_PROJECTS="$COIN_SKIP_PROJECTS papilo"
-fi
-AC_COIN_CHK_PKG(Papilo,[CglLib],[coinpapilo])
-if test $coin_has_clp != yes ; then
-  COIN_SKIP_PROJECTS="$cgl_save_skip_projects"
+  AM_CONDITIONAL(COIN_HAS_PAPILO, false)
 fi
 
 # Finalize libs and cflags for building CglLib components, then add one
