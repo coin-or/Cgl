@@ -54,7 +54,7 @@
 
 #ifdef CGL_HAS_OSICLP
 // A solver may represent an absent bound by a value much smaller than DBL_MAX.
-static void gmiUnboundedColumnTest()
+static void gmiUnboundedColumnTest(bool integral)
 {
   class FiniteInfinitySolver : public OsiClpSolverInterface {
   public:
@@ -67,7 +67,7 @@ static void gmiUnboundedColumnTest()
     const double element = 2.0 * sign, objective = -sign;
     const double lower = sign > 0 ? 0.0 : -si.getInfinity();
     const double upper = sign > 0 ? si.getInfinity() : 0.0;
-    const double rowLower = -si.getInfinity(), rowUpper = 1.0;
+    const double rowLower = -si.getInfinity(), rowUpper = integral ? 3.0 : 1.0;
     si.loadProblem(1, 1, start, row, &element, &lower, &upper, &objective,
       &rowLower, &rowUpper);
     si.setInteger(0);
@@ -75,11 +75,13 @@ static void gmiUnboundedColumnTest()
     si.initialSolve();
     OsiCuts cuts;
     CglGMI generator;
+    if (integral)
+      generator.getParam().setCleanProc(CglGMIParam::CP_INTEGRAL_CUTS);
     generator.generateCuts(si, cuts);
-    // The cut must separate sign*x = 0.5 while keeping x = 0.
-    const double zero = 0.0;
+    // Keep the nearest integer solution on either side of zero.
+    const double feasible = integral ? sign : 0.0;
     if (!cuts.sizeRowCuts() || cuts.rowCut(0).violated(si.getColSolution()) < 0.1
-        || cuts.rowCut(0).violated(&zero) > 1.0e-7) {
+        || cuts.rowCut(0).violated(&feasible) > 1.0e-7) {
       std::cerr << "GMI cut lost separation on an unbounded column\n";
       std::abort();
     }
@@ -385,7 +387,8 @@ int main (int argc, const char *argv[])
 
 #endif
 #ifdef CGL_HAS_OSICLP
-  gmiUnboundedColumnTest();
+  gmiUnboundedColumnTest(false);
+  gmiUnboundedColumnTest(true);
   gmiSmallCoefficientTest();
   liftingBreakpointTest();
   {

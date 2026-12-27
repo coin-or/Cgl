@@ -15,6 +15,7 @@
 #include <cassert>
 #include <iostream>
 #include <climits>
+#include <limits>
 
 #include "CoinPragma.hpp"
 #include "CoinHelperFunctions.hpp"
@@ -896,10 +897,12 @@ bool CglGMI::scaleCutIntegral(double* cutElem, int* cutIndex, int cutNz,
   double maxdelta = param.getEPS(); 
   double maxscale = 1000; 
   int64_t maxdnom = 1000;
-  int64_t numerator = 0, denominator = 0;
+  // Scaling a <= cut requires a positive factor. Use magnitudes for
+  // the gcd, skipping values whose magnitude does not fit in int64_t.
+  const int64_t minInt = std::numeric_limits<int64_t>::min();
   // Initialize gcd and lcm
   CoinRational r = CoinRational(cutRhs, maxdelta, maxdnom);
-  if (r.getNumerator() != 0){
+  if (r.getNumerator() != 0 && r.getNumerator() != minInt) {
      gcd = llabs(r.getNumerator());
      lcm = r.getDenominator();
   }
@@ -914,8 +917,8 @@ bool CglGMI::scaleCutIntegral(double* cutElem, int* cutIndex, int cutNz,
       continue;
     }
     CoinRational r = CoinRational(cutElem[i], maxdelta, maxdnom);
-    if (r.getNumerator() != 0){
-       gcd = computeGcd(gcd, r.getNumerator());
+    if (r.getNumerator() != 0 && r.getNumerator() != minInt) {
+       gcd = computeGcd(gcd, llabs(r.getNumerator()));
        lcm *= r.getDenominator()/(computeGcd(lcm,r.getDenominator()));
     }
     else{
