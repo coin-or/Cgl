@@ -1766,19 +1766,19 @@ int CglProbing::gutsOfGenerateCuts(const OsiSolverInterface &si,
   // and must be kept (they are required for correct B&B convergence).
   // Skip column-cut generation for general integers whose bounds were
   // (possibly wrongly) tightened by this internal tighten() call.
+  // info->options bit 64 is set only by CglPreProcess.
   //
-  // This was originally gated on "info->options bit 64" (set exclusively by
-  // CglPreProcess), on the assumption that only CglPreProcess's LP-presolve
-  // integration could trigger the unsound cascade. However, the same
-  // mismatch between the row bounds fed to tighten() and the true LP
-  // relaxation state can also occur during ordinary (non-preprocessing)
-  // in-tree/root cut generation -- confirmed via mip-debug-cuts on
-  // nu25-pr12 (MIPLIB2017), where CglProbing produced invalid column and
-  // row cuts for a general-integer variable during the very first root
-  // cut-generation pass (no CglPreProcess involved at that point), leading
-  // Cbc to report a wrong (too-good) optimal objective. So this protection
-  // is now applied unconditionally rather than only when info->options&64.
-  const bool skipGenIntColCuts = true;
+  // For a while this was applied to every call, after an invalid column cut
+  // on a general integer of nu25-pr12 (MIPLIB 2017). That cut came from the
+  // placeholder bound CGL_REASONABLE_INTEGER_BOUND entering the row activity
+  // bounds as a finite term, which left a rounding error of about 1e-6 that
+  // pushed an implied integer bound past the next integer. Counting bounds
+  // beyond 1e10 as infinite in the activity bounds fixed that at the source,
+  // so general-integer column cuts are again made outside preprocessing.
+  // probe(), probeCliques(), probeSlacks() and probeFast() use the same test.
+  // The save and restore of the bounds around tighten() below stays on for
+  // every call.
+  const bool skipGenIntColCuts = ((info->options & 64) != 0);
   const char *intVarOriginal = si.getColType(true);
   char *intVar = CoinCopyOfArray(intVarOriginal, nCols);
   int i;
@@ -2232,8 +2232,8 @@ int CglProbing::gutsOfGenerateCuts(const OsiSolverInterface &si,
   int nSavedInt = 0;
   double *savedRowLower = nullptr;
   double *savedRowUpper = nullptr;
-  // During CglPreProcess (info->options bit 64), tighten() may derive wrong
-  // binary and gen-integer bounds from the LP-presolved constraint matrix.
+  // tighten() may derive wrong binary and gen-integer bounds from the
+  // LP-presolved constraint matrix.
   // For Big-M formulations (n - M*y ≤ 0), tighten() can propagate unsound
   // bounds across multiple internal passes: a gen-int bound gets tightened,
   // then a binary bound follows, and so on.  These tightenings feed into the
@@ -2244,8 +2244,10 @@ int CglProbing::gutsOfGenerateCuts(const OsiSolverInterface &si,
   // before tighten(), restore them after, and recompute minR/maxR from the
   // restored (correct) state.  This ensures probe() always starts from the
   // true LP-relaxation state with no tighten()-introduced artefacts.
-  // info.options bit 64 is set exclusively by CglPreProcess (all passes).
-  if (skipGenIntColCuts) {
+  // This is done on every call, not only in CglPreProcess: keeping tighten()'s
+  // bounds outside preprocessing made Cbc slower on MIPLIB 2017 and on models
+  // without general integers.
+  {
     savedRowLower = CoinCopyOfArray(rowLower, nRowsSafe);
     savedRowUpper = CoinCopyOfArray(rowUpper, nRowsSafe);
     savedIntLower = new double[nCols];
@@ -2266,7 +2268,7 @@ int CglProbing::gutsOfGenerateCuts(const OsiSolverInterface &si,
       nRows, nCols, intVar,
       ((info->options & 2048) == 0) ? 2 : 3,
       primalTolerance_);
-    if (skipGenIntColCuts && nSavedInt > 0) {
+    if (nSavedInt > 0) {
       // Restore ALL integer variable bounds and row bounds, then recompute
       // minR/maxR from scratch.  tighten() can cascade wrong bounds across
       // binary and gen-int variables in multiple internal passes; restoring
@@ -3625,6 +3627,8 @@ int CglProbing::probe(const OsiSolverInterface &si,
   int *COIN_RESTRICT markR,
   CglTreeInfo *info)
 {
+  // General-integer column cuts are skipped only in CglPreProcess (see gutsOfGenerateCuts())
+  const bool skipGenIntColCuts = ((info->options & 64) != 0);
   int nRows = rowCopy->getNumRows();
   int nRowsSafe = std::min(nRows, si.getNumRows());
   int nCols = rowCopy->getNumCols();
@@ -5709,19 +5713,15 @@ int CglProbing::probe(const OsiSolverInterface &si,
           OsiColCut *cc = new OsiColCut;
           int /*nTot=0,*/ nFix = 0, nInt = 0;
           bool ifCut = false;
-          // Skip general-integer columns (intVar[icol]==2) here: colLower/
-          // colUpper at this point come from probe()'s own row-propagation
-          // bookkeeping (via tighten()-style bound cascades), which can be
-          // unsound for general integers - only binaries (intVar[icol]==1)
-          // are safe to fix from this local propagation. Confirmed via
-          // mip-debug-cuts on nu25-pr12 (MIPLIB2017): this exact site
-          // (unguarded) produced an invalid global column-bound cut on a
-          // general-integer variable at the very first root cut pass,
-          // permanently excluding the true optimum and making Cbc report a
-          // wrong (too-good) objective.
+          // In CglPreProcess, skip general-integer columns here and at the
+          // analogous sites below (see skipGenIntColCuts in
+          // gutsOfGenerateCuts()). The invalid general-integer cut found here
+          // on nu25-pr12 (MIPLIB 2017) came from the placeholder bound
+          // CGL_REASONABLE_INTEGER_BOUND counting as finite in the row
+          // activity bounds, which is fixed there.
           for (istackC = 0; istackC < nstackC; istackC++) {
             int icol = stackC[istackC];
-            if (intVar[icol] && intVar[icol] != 2) {
+            if (intVar[icol] && (intVar[icol] != 2 || !skipGenIntColCuts)) {
               if (colUpper[icol] < currentColUpper[icol] - 1.0e-4) {
                 element[nFix] = colUpper[icol];
                 index[nFix++] = icol;
@@ -5741,7 +5741,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
           }
           for (istackC = 0; istackC < nstackC; istackC++) {
             int icol = stackC[istackC];
-            if (intVar[icol] && intVar[icol] != 2) {
+            if (intVar[icol] && (intVar[icol] != 2 || !skipGenIntColCuts)) {
               if (colLower[icol] > currentColLower[icol] + 1.0e-4) {
                 element[nFix] = colLower[icol];
                 index[nFix++] = icol;
@@ -5833,19 +5833,11 @@ int CglProbing::probe(const OsiSolverInterface &si,
               if (goingToTrueBound == 2 && istackC && !justReplace) {
                 // upper disaggregation cut would be
                 // xval < upper + (old_upper-upper) (jval-down)
-                // Skip general-integer icol (intVar[icol]==2) here and at the
-                // seven analogous sites in this file: "boundChange" is derived
-                // from the local probing bound-propagation on icol
-                // (colUpper[icol]/colLower[icol] at this point reflect
-                // in-probe row-implication tightening, not a globally sound
-                // fact), which is only safe to turn into a disaggregation cut
-                // for binary icol. Confirmed via mip-debug-cuts on nu25-pr12
-                // (MIPLIB2017): several of these unguarded sites produced
-                // invalid 2-variable row cuts on a general-integer variable
-                // during the very first root cut-generation pass, permanently
-                // excluding the true optimum.
+                // In CglPreProcess, skip general-integer icol here and at the
+                // seven analogous sites in this file (see skipGenIntColCuts
+                // in gutsOfGenerateCuts()).
                 boundChange = oldU - colUpper[icol];
-                if (intVar[icol] != 2 && boundChange > 0.0 && oldU < 1.0e10 && (colsol[icol] > colUpper[icol] + boundChange * solMove + primalTolerance_)) {
+                if ((intVar[icol] != 2 || !skipGenIntColCuts) && boundChange > 0.0 && oldU < 1.0e10 && (colsol[icol] > colUpper[icol] + boundChange * solMove + primalTolerance_)) {
                   // create cut
                   OsiRowCut rc;
                   rc.setLb(-COIN_DBL_MAX);
@@ -5873,7 +5865,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                 // lower disaggregation cut would be
                 // xval > lower + (old_lower-lower) (jval-down)
                 boundChange = oldL - colLower[icol];
-                if (intVar[icol] != 2 && boundChange < 0.0 && oldL > -1.0e10 && (colsol[icol] < colLower[icol] + boundChange * solMove - primalTolerance_)) {
+                if ((intVar[icol] != 2 || !skipGenIntColCuts) && boundChange < 0.0 && oldL > -1.0e10 && (colsol[icol] < colLower[icol] + boundChange * solMove - primalTolerance_)) {
                   // create cut
                   OsiRowCut rc;
                   double newLb = colLower[icol] - down * boundChange;
@@ -6602,7 +6594,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                 // upper disaggregation cut would be
                 // xval < upper + (old_upper-upper) (up-jval)
                 boundChange = oldU - colUpper[icol];
-                if (intVar[icol] != 2 && boundChange > 0.0 && oldU < 1.0e10 && (colsol[icol] > colUpper[icol] + boundChange * solMove + primalTolerance_)) {
+                if ((intVar[icol] != 2 || !skipGenIntColCuts) && boundChange > 0.0 && oldU < 1.0e10 && (colsol[icol] > colUpper[icol] + boundChange * solMove + primalTolerance_)) {
                   // create cut
                   OsiRowCut rc;
                   rc.setLb(-COIN_DBL_MAX);
@@ -6630,7 +6622,7 @@ int CglProbing::probe(const OsiSolverInterface &si,
                 // lower disaggregation cut would be
                 // xval > lower + (old_lower-lower) (up-jval)
                 boundChange = oldL - colLower[icol];
-                if (intVar[icol] != 2 && boundChange < 0.0 && oldL > -1.0e10 && (colsol[icol] < colLower[icol] + boundChange * solMove - primalTolerance_)) {
+                if ((intVar[icol] != 2 || !skipGenIntColCuts) && boundChange < 0.0 && oldL > -1.0e10 && (colsol[icol] < colLower[icol] + boundChange * solMove - primalTolerance_)) {
                   // create cut
                   OsiRowCut rc;
                   double newLb = colLower[icol] + up * boundChange;
@@ -7213,6 +7205,8 @@ int CglProbing::probeCliques(const OsiSolverInterface &si,
   int *markR,
   CglTreeInfo *info)
 {
+  // General-integer column cuts are skipped only in CglPreProcess (see gutsOfGenerateCuts())
+  const bool skipGenIntColCuts = ((info->options & 64) != 0);
   // Set up maxes
   int maxStack = info->inTree ? maxStack_ : maxStackRoot_;
   int nRows = rowCopy->getNumRows();
@@ -8003,12 +7997,10 @@ int CglProbing::probeCliques(const OsiSolverInterface &si,
               OsiColCut cc;
               int /*nTot=0,*/ nFix = 0, nInt = 0;
               bool ifCut = false;
-              // See matching comment in probe() above: skip general-integer
-              // columns here too - this is the site that was confirmed to
-              // produce an unsound global column cut for nu25-pr12.
+              // See the matching comment in probe() above.
               for (istackC = 0; istackC < nstackC; istackC++) {
                 int icol = stackC[istackC];
-                if (intVar[icol] && intVar[icol] != 2) {
+                if (intVar[icol] && (intVar[icol] != 2 || !skipGenIntColCuts)) {
                   if (colUpper[icol] < currentColUpper[icol] - 1.0e-4) {
                     element[nFix] = colUpper[icol];
                     index[nFix++] = icol;
@@ -8028,7 +8020,7 @@ int CglProbing::probeCliques(const OsiSolverInterface &si,
               }
               for (istackC = 0; istackC < nstackC; istackC++) {
                 int icol = stackC[istackC];
-                if (intVar[icol] && intVar[icol] != 2) {
+                if (intVar[icol] && (intVar[icol] != 2 || !skipGenIntColCuts)) {
                   if (colLower[icol] > currentColLower[icol] + 1.0e-4) {
                     element[nFix] = colLower[icol];
                     index[nFix++] = icol;
@@ -8128,7 +8120,7 @@ int CglProbing::probeCliques(const OsiSolverInterface &si,
                   // upper disaggregation cut would be
                   // xval < upper + (old_upper-upper) (jval-down)
                   boundChange = oldU - colUpper[icol];
-                  if (intVar[icol] != 2 && boundChange > 0.0 && oldU < 1.0e10 && (!mode_ || colsol[icol] > colUpper[icol] + boundChange * solMove + primalTolerance_)) {
+                  if ((intVar[icol] != 2 || !skipGenIntColCuts) && boundChange > 0.0 && oldU < 1.0e10 && (!mode_ || colsol[icol] > colUpper[icol] + boundChange * solMove + primalTolerance_)) {
                     // create cut
                     OsiRowCut rc;
                     rc.setLb(-COIN_DBL_MAX);
@@ -8157,7 +8149,7 @@ int CglProbing::probeCliques(const OsiSolverInterface &si,
                   // lower disaggregation cut would be
                   // xval > lower + (old_lower-lower) (jval-down)
                   boundChange = oldL - colLower[icol];
-                  if (intVar[icol] != 2 && boundChange < 0.0 && oldL > -1.0e10 && (!mode_ || colsol[icol] < colLower[icol] + boundChange * solMove - primalTolerance_)) {
+                  if ((intVar[icol] != 2 || !skipGenIntColCuts) && boundChange < 0.0 && oldL > -1.0e10 && (!mode_ || colsol[icol] < colLower[icol] + boundChange * solMove - primalTolerance_)) {
                     // create cut
                     OsiRowCut rc;
                     double newLb = colLower[icol] - down * boundChange;
@@ -8401,7 +8393,7 @@ int CglProbing::probeCliques(const OsiSolverInterface &si,
                       markC[icol] -= 100000;
                       if (std::min(lo0[istackC], colLower[icol]) > saveL[istackC1] + 1.0e-4) {
                         saveL[istackC1] = std::min(lo0[istackC], colLower[icol]);
-                        if (intVar[icol] && intVar[icol] != 2) {
+                        if (intVar[icol] && (intVar[icol] != 2 || !skipGenIntColCuts)) {
                           element[nFix] = saveL[istackC1];
                           index[nFix++] = icol;
                           nInt++;
@@ -8425,7 +8417,7 @@ int CglProbing::probeCliques(const OsiSolverInterface &si,
                       markC[icol] -= 100000;
                       if (std::max(up0[istackC], colUpper[icol]) < saveU[istackC1] - 1.0e-4) {
                         saveU[istackC1] = std::max(up0[istackC], colUpper[icol]);
-                        if (intVar[icol] && intVar[icol] != 2) {
+                        if (intVar[icol] && (intVar[icol] != 2 || !skipGenIntColCuts)) {
                           element[nFix] = saveU[istackC1];
                           index[nFix++] = icol;
                           nInt++;
@@ -8499,7 +8491,7 @@ int CglProbing::probeCliques(const OsiSolverInterface &si,
                   // upper disaggregation cut would be
                   // xval < upper + (old_upper-upper) (up-jval)
                   boundChange = oldU - colUpper[icol];
-                  if (intVar[icol] != 2 && boundChange > 0.0 && oldU < 1.0e10 && (!mode_ || colsol[icol] > colUpper[icol] + boundChange * solMove + primalTolerance_)) {
+                  if ((intVar[icol] != 2 || !skipGenIntColCuts) && boundChange > 0.0 && oldU < 1.0e10 && (!mode_ || colsol[icol] > colUpper[icol] + boundChange * solMove + primalTolerance_)) {
                     // create cut
                     OsiRowCut rc;
                     rc.setLb(-COIN_DBL_MAX);
@@ -8528,7 +8520,7 @@ int CglProbing::probeCliques(const OsiSolverInterface &si,
                   // lower disaggregation cut would be
                   // xval > lower + (old_lower-lower) (up-jval)
                   boundChange = oldL - colLower[icol];
-                  if (intVar[icol] != 2 && boundChange < 0.0 && oldL > -1.0e10 && (!mode_ || colsol[icol] < colLower[icol] + boundChange * solMove - primalTolerance_)) {
+                  if ((intVar[icol] != 2 || !skipGenIntColCuts) && boundChange < 0.0 && oldL > -1.0e10 && (!mode_ || colsol[icol] < colLower[icol] + boundChange * solMove - primalTolerance_)) {
                     // create cut
                     OsiRowCut rc;
                     double newLb = colLower[icol] + up * boundChange;
@@ -8888,6 +8880,8 @@ CglProbing::probeSlacks( const OsiSolverInterface & si,
                           char * intVar, double * minR, double * maxR,int * markR,
                           CglTreeInfo * info)
 {
+  // General-integer column cuts are skipped only in CglPreProcess (see gutsOfGenerateCuts())
+  const bool skipGenIntColCuts = ((info->options & 64) != 0);
   if (!numberCliques_)
     return 0;
   // Set up maxes
@@ -9547,7 +9541,7 @@ CglProbing::probeSlacks( const OsiSolverInterface & si,
             bool ifCut=false;
             for (istackC=0;istackC<nstackC;istackC++) {
               int icol=stackC[istackC];
-              if (intVar[icol] && intVar[icol] != 2) {
+              if (intVar[icol] && (intVar[icol] != 2 || !skipGenIntColCuts)) {
                 if (colUpper[icol]<currentColUpper[icol]-1.0e-4) {
                   element[nFix]=colUpper[icol];
                   index[nFix++]=icol;
@@ -9567,7 +9561,7 @@ CglProbing::probeSlacks( const OsiSolverInterface & si,
             }
             for (istackC=0;istackC<nstackC;istackC++) {
               int icol=stackC[istackC];
-              if (intVar[icol] && intVar[icol] != 2) {
+              if (intVar[icol] && (intVar[icol] != 2 || !skipGenIntColCuts)) {
                 if (colLower[icol]>currentColLower[icol]+1.0e-4) {
                   element[nFix]=colLower[icol];
                   index[nFix++]=icol;
@@ -9815,7 +9809,7 @@ CglProbing::probeSlacks( const OsiSolverInterface & si,
 		    markC[icol] -= 100000;
                     if (std::min(lo0[istackC],colLower[icol])>saveL[istackC1]+1.0e-4) {
                       saveL[istackC1]=std::min(lo0[istackC],colLower[icol]);
-                      if (intVar[icol] && intVar[icol] != 2) {
+                      if (intVar[icol] && (intVar[icol] != 2 || !skipGenIntColCuts)) {
                         element[nFix]=saveL[istackC1];
                         index[nFix++]=icol;
                         nInt++;
@@ -9839,7 +9833,7 @@ CglProbing::probeSlacks( const OsiSolverInterface & si,
 		  markC[icol] -= 100000;
 		  if (std::max(up0[istackC],colUpper[icol])<saveU[istackC1]-1.0e-4) {
                       saveU[istackC1]=std::max(up0[istackC],colUpper[icol]);
-                      if (intVar[icol] && intVar[icol] != 2) {
+                      if (intVar[icol] && (intVar[icol] != 2 || !skipGenIntColCuts)) {
                         element[nFix]=saveU[istackC1];
                         index[nFix++]=icol;
                         nInt++;
@@ -11520,6 +11514,8 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
   int *COIN_RESTRICT markR,
   CglTreeInfo *info)
 {
+  // General-integer column cuts are skipped only in CglPreProcess (see gutsOfGenerateCuts())
+  const bool skipGenIntColCuts = ((info->options & 64) != 0);
   int nRows = rowCopy->getNumRows();
   int nRowsSafe = std::min(nRows, si.getNumRows());
   int nCols = rowCopy->getNumCols();
@@ -13042,7 +13038,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
           int /*nTot=0,*/ nFix = 0, nInt = 0;
           for (istackC = 0; istackC < nstackC; istackC++) {
             int icol = stackC[istackC];
-            if (intVar[icol] && intVar[icol] != 2) {
+            if (intVar[icol] && (intVar[icol] != 2 || !skipGenIntColCuts)) {
               if (colUpper[icol] < currentColUpper[icol] - 1.0e-4) {
                 element[nFix] = colUpper[icol];
                 index[nFix++] = icol;
@@ -13058,7 +13054,7 @@ int CglProbing::probeFast(const OsiSolverInterface &si,
           }
           for (istackC = 0; istackC < nstackC; istackC++) {
             int icol = stackC[istackC];
-            if (intVar[icol] && intVar[icol] != 2) {
+            if (intVar[icol] && (intVar[icol] != 2 || !skipGenIntColCuts)) {
               if (colLower[icol] > currentColLower[icol] + 1.0e-4) {
                 element[nFix] = colLower[icol];
                 index[nFix++] = icol;
