@@ -378,7 +378,8 @@ bool CglGMI::cleanCut(double* cutElem, int* cutIndex, int& cutNz,
       return false;
     }
     relaxRhs(cutRhs);
-    removeSmallCoefficients(cutElem, cutIndex, cutNz, cutRhs);
+    if (!removeSmallCoefficients(cutElem, cutIndex, cutNz, cutRhs))
+      return false;
     if (!checkSupport(cutNz)) {
 #if defined GMI_TRACE_CLEAN
       printf("CglGMI::cleanCut(): cut discarded: too large support\n");
@@ -449,7 +450,8 @@ bool CglGMI::cleanCut(double* cutElem, int* cutIndex, int& cutNz,
 #endif
       return false;
     }
-    removeSmallCoefficients(cutElem, cutIndex, cutNz, cutRhs);
+    if (!removeSmallCoefficients(cutElem, cutIndex, cutNz, cutRhs))
+      return false;
     if (!checkSupport(cutNz)) {
 #if defined GMI_TRACE_CLEAN
       printf("CglGMI::cleanCut(): cut discarded: too large support\n");
@@ -486,7 +488,8 @@ bool CglGMI::cleanCut(double* cutElem, int* cutIndex, int& cutNz,
 #endif
       return false;
     }
-    removeSmallCoefficients(cutElem, cutIndex, cutNz, cutRhs);
+    if (!removeSmallCoefficients(cutElem, cutIndex, cutNz, cutRhs))
+      return false;
     if (!checkDynamism(cutElem, cutIndex, cutNz)) {
 #if defined GMI_TRACE_CLEAN
       printf("CglGMI::cleanCut(): cut discarded: bad dynamism\n");
@@ -523,7 +526,8 @@ bool CglGMI::cleanCut(double* cutElem, int* cutIndex, int& cutNz,
     relaxRhs(cutRhs);
   } /* end of cleaning procedure CP_CGLREDSPLIT */
   else if (cleanProc == CglGMIParam::CP_INTEGRAL_CUTS) {
-    removeSmallCoefficients(cutElem, cutIndex, cutNz, cutRhs);
+    if (!removeSmallCoefficients(cutElem, cutIndex, cutNz, cutRhs))
+      return false;
     if (!checkSupport(cutNz)) {
 #if defined GMI_TRACE_CLEAN
       printf("CglGMI::cleanCut(): cut discarded: too large support\n");
@@ -582,7 +586,8 @@ bool CglGMI::cleanCut(double* cutElem, int* cutIndex, int& cutNz,
 #endif
       return false;
     }
-    removeSmallCoefficients(cutElem, cutIndex, cutNz, cutRhs);
+    if (!removeSmallCoefficients(cutElem, cutIndex, cutNz, cutRhs))
+      return false;
     if (!checkSupport(cutNz)) {
 #if defined GMI_TRACE_CLEAN
       printf("CglGMI::cleanCut(): cut discarded: too large support\n");
@@ -666,7 +671,8 @@ bool CglGMI::cleanCut(double* cutElem, int* cutIndex, int& cutNz,
       return false;
     }
     relaxRhs(cutRhs);
-    removeSmallCoefficients(cutElem, cutIndex, cutNz, cutRhs);
+    if (!removeSmallCoefficients(cutElem, cutIndex, cutNz, cutRhs))
+      return false;
     if (!checkSupport(cutNz)) {
 #if defined GMI_TRACE_CLEAN
       printf("CglGMI::cleanCut(): cut discarded: too large support\n");
@@ -767,6 +773,7 @@ bool CglGMI::checkSupport(int cutNz) {
 /************************************************************************/
 bool CglGMI::removeSmallCoefficients(double* cutElem, int* cutIndex, 
 				     int& cutNz, double& cutRhs) {
+  const double infinity = std::min(solver->getInfinity(), param.getINFINIT());
   double value, absval;
   int currPos = 0;
   int col;
@@ -775,13 +782,14 @@ bool CglGMI::removeSmallCoefficients(double* cutElem, int* cutIndex,
     value = cutElem[i];
     absval = fabs(value);
     if (!isZero(absval) && absval <= param.getEPS_COEFF()) {
-      // small coefficient: remove and adjust rhs if possible
-      if ((value > 0.0) && (colLower[col] > -param.getINFINIT())) {
+      // Dropping a term from a <= cut needs a finite lower bound on
+      // its contribution. Otherwise the shortened cut may be invalid.
+      if (value > 0.0 && colLower[col] > -infinity)
         cutRhs -= value * colLower[col];
-      } 
-      else if ((value < 0.0) && (colUpper[col] < param.getINFINIT())) {
-        cutRhs -= value * colUpper[col];      
-      }
+      else if (value < 0.0 && colUpper[col] < infinity)
+        cutRhs -= value * colUpper[col];
+      else
+        return false;
     }
     else if (absval > param.getEPS_COEFF()) {
       if (currPos < i) {
@@ -1015,6 +1023,7 @@ void CglGMI::generateCuts(OsiCuts &cs)
   rstat = new int[nrow];
 
 
+  const double infinity = solver->getInfinity();
   solver->getBasisStatus(cstat, rstat);   // 0: free  1: basic  
                                           // 2: upper 3: lower
 
@@ -1262,16 +1271,11 @@ void CglGMI::generateCuts(OsiCuts &cs)
       // relax if integer values can be large
       for (int i=0;i<cutNz;i++) {
 	int j = cutIndex[i];
-	if (isInteger[j]) {
+	// An absent bound can be represented by a finite value such as
+	// 1e20. Check each side before using the range to relax the cut.
+	if (isInteger[j] && colLower[j] > -infinity && colUpper[j] < infinity) {
 	  double difference = colUpper[j]-colLower[j];
-	  // An integer column with an infinite bound gives difference ~ DBL_MAX,
-	  // and 1.0e-8*DBL_MAX is 1.798e300. Adding that to the rhs does not
-	  // "relax" the cut, it destroys it: the cut becomes vacuous, and the
-	  // value then poisons the rational scaling in
-	  // OsiCuts::insertIfNotDuplicateAndClean (it crashed there with SIGFPE
-	  // before that arithmetic was hardened). There is no meaningful scale to
-	  // relax against for an unbounded column, so skip it.
-	  if (difference > 10.0 && difference < 1.0e30) 
+	  if (difference > 10.0 && difference < 1.0e30)
 	    cutRhs += 1.0e-8*difference;
 	}
       }

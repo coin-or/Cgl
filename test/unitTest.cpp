@@ -22,6 +22,7 @@
 #endif
 #ifdef CGL_HAS_OSICLP
 #include "OsiClpSolverInterface.hpp"
+#include "../src/CglGMI/CglGMI.hpp"
 #endif
 #ifdef CGL_HAS_OSIDYLP
 #include "OsiDylpSolverInterface.hpp"
@@ -52,6 +53,68 @@
 #include "OsiCuts.hpp"
 
 #ifdef CGL_HAS_OSICLP
+// A solver may represent an absent bound by a value much smaller than DBL_MAX.
+static void gmiUnboundedColumnTest()
+{
+  class FiniteInfinitySolver : public OsiClpSolverInterface {
+  public:
+    double getInfinity() const override { return 1.0e20; }
+  };
+  for (int sign = -1; sign <= 1; sign += 2) {
+    FiniteInfinitySolver si;
+    const CoinBigIndex start[] = { 0, 1 };
+    const int row[] = { 0 };
+    const double element = 2.0 * sign, objective = -sign;
+    const double lower = sign > 0 ? 0.0 : -si.getInfinity();
+    const double upper = sign > 0 ? si.getInfinity() : 0.0;
+    const double rowLower = -si.getInfinity(), rowUpper = 1.0;
+    si.loadProblem(1, 1, start, row, &element, &lower, &upper, &objective,
+      &rowLower, &rowUpper);
+    si.setInteger(0);
+    si.setHintParam(OsiDoPresolveInInitial, false, OsiHintDo);
+    si.initialSolve();
+    OsiCuts cuts;
+    CglGMI generator;
+    generator.generateCuts(si, cuts);
+    // The cut must separate sign*x = 0.5 while keeping x = 0.
+    const double zero = 0.0;
+    if (!cuts.sizeRowCuts() || cuts.rowCut(0).violated(si.getColSolution()) < 0.1
+        || cuts.rowCut(0).violated(&zero) > 1.0e-7) {
+      std::cerr << "GMI cut lost separation on an unbounded column\n";
+      std::abort();
+    }
+  }
+}
+
+static void gmiSmallCoefficientTest()
+{
+  // 2*x - eps*y <= 1, with binary x and y >= 0. Dropping y without
+  // a finite upper bound would wrongly cut off (1, 1/eps).
+  OsiClpSolverInterface si;
+  const double eps = 8.0e-12;
+  const CoinBigIndex start[] = { 0, 1, 2 };
+  const int row[] = { 0, 0 };
+  const double element[] = { 2.0, -eps };
+  const double lower[] = { 0.0, 0.0 }, upper[] = { 1.0, si.getInfinity() };
+  const double objective[] = { -1.0, 1.0 };
+  const double rowLower = -si.getInfinity(), rowUpper = 1.0;
+  si.loadProblem(2, 1, start, row, element, lower, upper, objective,
+    &rowLower, &rowUpper);
+  si.setInteger(0);
+  si.setHintParam(OsiDoPresolveInInitial, false, OsiHintDo);
+  si.initialSolve();
+  OsiCuts cuts;
+  CglGMI generator;
+  generator.generateCuts(si, cuts);
+  const double point[] = { 1.0, 1.0 / eps };
+  for (int i = 0; i < cuts.sizeRowCuts(); ++i) {
+    if (cuts.rowCut(i).violated(point) > 1.0e-7) {
+      std::cerr << "GMI cut excludes a feasible integer point\n";
+      std::abort();
+    }
+  }
+}
+
 static void liftingBreakpointTest()
 {
   const int n = 7;
@@ -322,6 +385,8 @@ int main (int argc, const char *argv[])
 
 #endif
 #ifdef CGL_HAS_OSICLP
+  gmiUnboundedColumnTest();
+  gmiSmallCoefficientTest();
   liftingBreakpointTest();
   {
     OsiClpSolverInterface clpSi;
