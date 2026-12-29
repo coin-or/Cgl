@@ -624,7 +624,9 @@ CglFlowCover::generateOneFlowCut( const OsiSolverInterface & si,
   for (i = 0; i < rowLen; ++i) {
     candidate[i] = label[i] = CGLFLOW_COL_OUTCUT;
     ratio[i] = INFTY_;
-	
+    // Skip variables with ub of 0.0 (not good to divide by 0)
+    if (!up[i])  
+      continue;
     switch(sign[i]) {
     case CGLFLOW_COL_CONTPOS:
     case CGLFLOW_COL_BINPOS:
@@ -648,7 +650,7 @@ CglFlowCover::generateOneFlowCut( const OsiSolverInterface & si,
 	knapRHS += up[i];
 	if( y[i] < up[i] ) {
 	  candidate[i] = CGLFLOW_COL_PRIME;
-	  assert (up[i]);
+	  // skipped earlier assert (up[i]);
 	  ratio[i] = x[i] / up[i];
 	  tempSum += up[i];
 	}
