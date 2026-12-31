@@ -8,10 +8,11 @@
 #include "Cgl012cut.hpp"
 #include "CglZeroHalf.hpp"
 #include <algorithm>
-#include <cstdint>
 #include <climits>
 #include <cmath>
+#include <map>
 #include <string>
+#include <vector>
 static const int MAX_CUTS = 10000000;
 //#define CGL_ZH_ADVANCED_DEBUG_PRINT_TABU
 //#define CGL_ZH_ADVANCED_DEBUG_PRINT_CUTS
@@ -66,6 +67,129 @@ static const int MAX_CUTS = 10000000;
 
 static const int MAX_SEP_GRAPH_ACTIVE_NODES = 8000;
 
+/*
+ * Keep the state and storage added after 0.60.10 out of the installed
+ * structures.  These types are private to this translation unit, so the
+ * layouts of Cgl012Cut, separation_graph, cgl_arc and their public users
+ * remain those of the 0.60 series.
+ */
+namespace {
+
+struct CglZeroHalfCutState {
+  bool loaded;
+  double maxSeconds;
+  double profileStartSeconds;
+  std::vector<short int> typeEvenWeakBuffer;
+  std::vector<short int> switchEvenWeakBuffer;
+  std::vector<short int> typeOddWeakBuffer;
+  std::vector<short int> switchOddWeakBuffer;
+  std::vector<int> varsToWeakBuffer;
+  int sepGraphSparseThreshold;
+  int rowMaxPairCount;
+  int rowMaxFractionalCount;
+
+  CglZeroHalfCutState()
+    : loaded(false),
+      maxSeconds(0.0),
+      profileStartSeconds(0.0),
+      sepGraphSparseThreshold(MAX_SEP_GRAPH_ACTIVE_NODES),
+      rowMaxPairCount(-1),
+      rowMaxFractionalCount(-1)
+  {
+  }
+};
+
+struct CglZeroHalfIlp : ilp {
+  CglZeroHalfCutState state;
+
+  CglZeroHalfIlp()
+    : ilp(),
+      state()
+  {
+  }
+};
+
+static CglZeroHalfCutState *
+cglZeroHalfCutState(ilp *problem)
+{
+  return problem ? &static_cast< CglZeroHalfIlp * >(problem)->state : NULL;
+}
+
+static const CglZeroHalfCutState *
+cglZeroHalfCutState(const ilp *problem)
+{
+  return problem ? &static_cast< const CglZeroHalfIlp * >(problem)->state : NULL;
+}
+
+struct CglZeroHalfSeparationGraph : separation_graph {
+  bool sparseMode;
+  std::map<unsigned long long, edge *> sparseEdges;
+  std::vector<std::vector<edge *> > sparseAdj;
+
+  CglZeroHalfSeparationGraph()
+    : separation_graph(),
+      sparseMode(false)
+  {
+  }
+};
+
+struct CglZeroHalfAuxiliaryGraph : auxiliary_graph {
+  edge **arcEdges;
+
+  CglZeroHalfAuxiliaryGraph()
+    : auxiliary_graph(),
+      arcEdges(NULL)
+  {
+  }
+
+  ~CglZeroHalfAuxiliaryGraph()
+  {
+    free(arcEdges);
+  }
+};
+
+struct CglZeroHalfIncidentEdgeLess {
+  int node;
+
+  CglZeroHalfIncidentEdgeLess(int node_)
+    : node(node_)
+  {
+  }
+
+  bool operator()(const edge *lhs, const edge *rhs) const
+  {
+    const int lhsOther = lhs->endpoint1 == node ? lhs->endpoint2 : lhs->endpoint1;
+    const int rhsOther = rhs->endpoint1 == node ? rhs->endpoint2 : rhs->endpoint1;
+    if (lhsOther != rhsOther)
+      return lhsOther < rhsOther;
+    if (lhs->parity != rhs->parity)
+      return lhs->parity < rhs->parity;
+    if (lhs->constr != rhs->constr)
+      return lhs->constr < rhs->constr;
+    return lhs < rhs;
+  }
+};
+
+static CglZeroHalfSeparationGraph *
+cglZeroHalfSeparationGraph(separation_graph *s_graph)
+{
+  return static_cast< CglZeroHalfSeparationGraph * >(s_graph);
+}
+
+static CglZeroHalfAuxiliaryGraph *
+cglZeroHalfAuxiliaryGraph(auxiliary_graph *a_graph)
+{
+  return static_cast< CglZeroHalfAuxiliaryGraph * >(a_graph);
+}
+
+static const CglZeroHalfAuxiliaryGraph *
+cglZeroHalfAuxiliaryGraph(const auxiliary_graph *a_graph)
+{
+  return static_cast< const CglZeroHalfAuxiliaryGraph * >(a_graph);
+}
+
+}
+
 static long long
 cglZeroHalfSepGraphMaxEdges(int nnodes)
 {
@@ -98,43 +222,46 @@ cglZeroHalfUseSparseSepGraph(int nnodes, long long maxedges, int sparseThreshold
   return false;
 }
 
-static std::uint64_t
+static unsigned long long
 cglZeroHalfSparseEdgeKey(int j, int k, short int parity)
 {
-  const std::uint64_t endpoint1 = static_cast<std::uint64_t>(j < k ? j : k);
-  const std::uint64_t endpoint2 = static_cast<std::uint64_t>(j < k ? k : j);
-  return (endpoint1 << 33) | (endpoint2 << 1) | static_cast<std::uint64_t>(parity == ODD ? 1 : 0);
+  const unsigned long long endpoint1 = static_cast<unsigned long long>(j < k ? j : k);
+  const unsigned long long endpoint2 = static_cast<unsigned long long>(j < k ? k : j);
+  return (endpoint1 << 33) | (endpoint2 << 1) | static_cast<unsigned long long>(parity == ODD ? 1 : 0);
 }
 
 static edge *
 cglZeroHalfGetAuxiliaryArcEdge(const auxiliary_graph *a_graph, int from, int to)
 {
+  const CglZeroHalfAuxiliaryGraph *a_graph_ext = cglZeroHalfAuxiliaryGraph(a_graph);
 #ifndef CGL_NEW_SHORT
   for (arc *arcPtr = a_graph->nodes[from].first; arcPtr < a_graph->nodes[from + 1].first; ++arcPtr)
     if (arcPtr->head->index == to)
-      return arcPtr->backEdge;
+      return a_graph_ext->arcEdges[arcPtr - a_graph->arcs];
 #else
   for (cgl_arc *arcPtr = a_graph->nodes[from].firstArc; arcPtr < a_graph->nodes[from + 1].firstArc; ++arcPtr)
     if (arcPtr->to == to)
-      return arcPtr->backEdge;
+      return a_graph_ext->arcEdges[arcPtr - a_graph->arcs];
 #endif
   return NULL;
 }
 
 void Cgl012Cut::ensureBestWeakeningBufferCapacity(int requiredSize)
 {
-  if (static_cast<int>(typeEvenWeakBuffer_.size()) < requiredSize) {
-    typeEvenWeakBuffer_.resize(requiredSize);
-    switchEvenWeakBuffer_.resize(requiredSize);
-    typeOddWeakBuffer_.resize(requiredSize);
-    switchOddWeakBuffer_.resize(requiredSize);
+  CglZeroHalfCutState *state = cglZeroHalfCutState(inp_ilp);
+  if (state && static_cast<int>(state->typeEvenWeakBuffer.size()) < requiredSize) {
+    state->typeEvenWeakBuffer.resize(requiredSize);
+    state->switchEvenWeakBuffer.resize(requiredSize);
+    state->typeOddWeakBuffer.resize(requiredSize);
+    state->switchOddWeakBuffer.resize(requiredSize);
   }
 }
 
 void Cgl012Cut::ensureVarsToWeakBufferCapacity(int requiredSize)
 {
-  if (static_cast<int>(varsToWeakBuffer_.size()) < requiredSize)
-    varsToWeakBuffer_.resize(requiredSize);
+  CglZeroHalfCutState *state = cglZeroHalfCutState(inp_ilp);
+  if (state && static_cast<int>(state->varsToWeakBuffer.size()) < requiredSize)
+    state->varsToWeakBuffer.resize(requiredSize);
 }
 
 static void
@@ -177,10 +304,10 @@ struct CglZeroHalfConstraintProfileState {
   std::vector<double> usefulViolationSums;
 };
 
-static std::unordered_map<const Cgl012Cut *, CglZeroHalfConstraintProfileState> &
+static std::map<const Cgl012Cut *, CglZeroHalfConstraintProfileState> &
 cglZeroHalfConstraintProfileStates()
 {
-  static std::unordered_map<const Cgl012Cut *, CglZeroHalfConstraintProfileState> states;
+  static std::map<const Cgl012Cut *, CglZeroHalfConstraintProfileState> states;
   return states;
 }
 
@@ -409,7 +536,7 @@ void Cgl012Cut::zhProfileFlushRound(int round, int generatedCuts)
   if (path == NULL || !path[0])
     return;
 
-  const std::unordered_map<const Cgl012Cut *, CglZeroHalfConstraintProfileState>::const_iterator found =
+  const std::map<const Cgl012Cut *, CglZeroHalfConstraintProfileState>::const_iterator found =
     cglZeroHalfConstraintProfileStates().find(this);
   if (found == cglZeroHalfConstraintProfileStates().end())
     return;
@@ -578,8 +705,13 @@ void Cgl012Cut::ilp_load(
 	      char *msense /* senses of the constraints: 'L', 'G' or 'E' */
 	      )
 {
-  inp_ilp = reinterpret_cast<ilp *> (calloc(1,sizeof(ilp)));
-  if ( inp_ilp == NULL ) alloc_error(const_cast<char*>("inp_ilp"));
+  CglZeroHalfIlp *impl = static_cast<CglZeroHalfIlp *>(inp_ilp);
+  if ( impl == NULL ) {
+    impl = new CglZeroHalfIlp();
+    inp_ilp = impl;
+  }
+  static_cast<ilp &>(*impl) = ilp();
+  impl->state.loaded = true;
 
   inp_ilp->mr = mr; inp_ilp->mc = mc; inp_ilp->mnz = mnz; 
   inp_ilp->mtbeg = mtbeg; inp_ilp->mtcnt = mtcnt; 
@@ -589,8 +721,11 @@ void Cgl012Cut::ilp_load(
 }
 void Cgl012Cut::free_ilp()
 {
-  free(inp_ilp);
-  inp_ilp=NULL;
+  CglZeroHalfIlp *impl = static_cast<CglZeroHalfIlp *>(inp_ilp);
+  if ( impl != NULL ) {
+    impl->state.loaded = false;
+    static_cast<ilp &>(*impl) = ilp();
+  }
 }
 
 #ifdef CGL_ZH_ADVANCED_DEBUG_PRINT_CUTS
@@ -746,7 +881,7 @@ void Cgl012Cut::get_parity_ilp()
 
   p_ilp->mr = inp_ilp->mr;
   p_ilp->mc = inp_ilp->mc;
-  p_ilp->xstar = inp_ilp->xstar;
+  p_ilp->xstar = const_cast<double *>(inp_ilp->xstar);
   
   /* mark the variables equal to their lower/upper bound */
 
@@ -994,10 +1129,13 @@ separation_graph *Cgl012Cut::initialize_sep_graph()
   long long maxedges;
   int *nodes, *ind;
   separation_graph *s_graph;
+  CglZeroHalfSeparationGraph *s_graph_ext;
+  CglZeroHalfCutState *cut_state;
   double estimatedGiB;
 
-  s_graph = reinterpret_cast<separation_graph *> (calloc(1,sizeof(separation_graph)));
-  if ( s_graph == NULL ) alloc_error(const_cast<char*>("s_graph"));
+  s_graph_ext = new CglZeroHalfSeparationGraph();
+  s_graph = s_graph_ext;
+  cut_state = cglZeroHalfCutState(inp_ilp);
   
   maxnodes = p_ilp->mc + 1;
   nnodes = 0;
@@ -1029,10 +1167,13 @@ separation_graph *Cgl012Cut::initialize_sep_graph()
   for ( j = 0; j < maxnodes; j++ ) s_graph->ind[j] = ind[j];
   free(ind);
   maxedges = ((long long)nnodes * ((long long)nnodes - 1)) / 2;
-  if ( cglZeroHalfUseSparseSepGraph(nnodes,maxedges,sepGraphSparseThreshold_,&estimatedGiB) ) {
-    s_graph->sparseMode = true;
-    s_graph->sparseEdges = new std::unordered_map<std::uint64_t, edge *>();
-    s_graph->sparseAdj = new std::vector<edge *>[nnodes];
+  if ( cglZeroHalfUseSparseSepGraph(nnodes,maxedges,
+        cut_state ? cut_state->sepGraphSparseThreshold : MAX_SEP_GRAPH_ACTIVE_NODES,
+        &estimatedGiB) ) {
+    s_graph_ext->sparseMode = true;
+    s_graph_ext->sparseEdges.clear();
+    s_graph_ext->sparseAdj.clear();
+    s_graph_ext->sparseAdj.resize(nnodes);
     if ( cglZeroHalfSepGraphTooLarge(nnodes,maxedges,&estimatedGiB) ) {
       printf("Warning: using sparse 0-1/2 cut separation due to dense graph with %d active nodes\n", nnodes);
       printf("         dense graph would need %lld edge slots (about %.2f GiB for even/odd adjacency tables)\n",
@@ -1064,21 +1205,22 @@ separation_graph *update_weight_sep_graph(
 {
   int indj, indk, indjk;
   edge *old_edge, *new_edge;
+  CglZeroHalfSeparationGraph *s_graph_ext = cglZeroHalfSeparationGraph(s_graph);
   
   indj = s_graph->ind[j]; indk = s_graph->ind[k]; 
-  if ( s_graph->sparseMode ) {
-    const std::uint64_t key = cglZeroHalfSparseEdgeKey(indj,indk,parity);
-    std::unordered_map<std::uint64_t, edge *>::iterator it = s_graph->sparseEdges->find(key);
-    old_edge = (it == s_graph->sparseEdges->end()) ? NULL : it->second;
+  if ( s_graph_ext->sparseMode ) {
+    const unsigned long long key = cglZeroHalfSparseEdgeKey(indj,indk,parity);
+    std::map<unsigned long long, edge *>::iterator it = s_graph_ext->sparseEdges.find(key);
+    old_edge = (it == s_graph_ext->sparseEdges.end()) ? NULL : it->second;
     if ( old_edge == NULL ) {
       new_edge = reinterpret_cast<edge *> (calloc(1,sizeof(edge)));
       if ( new_edge == NULL ) alloc_error(const_cast<char*>("new_edge"));
       new_edge->endpoint1 = indj; new_edge->endpoint2 = indk;
       new_edge->weight = weight; new_edge->parity = parity;
       new_edge->constr = i; new_edge->weak = i_weak;
-      (*s_graph->sparseEdges)[key] = new_edge;
-      s_graph->sparseAdj[indj].push_back(new_edge);
-      s_graph->sparseAdj[indk].push_back(new_edge);
+      s_graph_ext->sparseEdges[key] = new_edge;
+      s_graph_ext->sparseAdj[indj].push_back(new_edge);
+      s_graph_ext->sparseAdj[indk].push_back(new_edge);
       (s_graph->nedges)++;
     }
     else {
@@ -1145,15 +1287,16 @@ void print_sep_graph(separation_graph *s_graph)
 {
   int nnodes;
   long long maxedges, jk;
+  CglZeroHalfSeparationGraph *s_graph_ext = cglZeroHalfSeparationGraph(s_graph);
   
   nnodes = s_graph->nnodes;
   printf("\n content of separation_graph: nnodes = %d, nedges = %d\n",
     nnodes, s_graph->nedges);
   print_int_vect(const_cast<char*>("nodes"),s_graph->nodes,nnodes);
   print_int_vect(const_cast<char*>("ind"),s_graph->ind,nnodes);
-  if ( s_graph->sparseMode ) {
-    for (std::unordered_map<std::uint64_t, edge *>::const_iterator it = s_graph->sparseEdges->begin();
-         it != s_graph->sparseEdges->end(); ++it)
+  if ( s_graph_ext->sparseMode ) {
+    for (std::map<unsigned long long, edge *>::const_iterator it = s_graph_ext->sparseEdges.begin();
+         it != s_graph_ext->sparseEdges.end(); ++it)
       print_edge(it->second);
     return;
   }
@@ -1171,18 +1314,15 @@ void free_sep_graph(separation_graph *s_graph)
 {
   int nnodes;
   long long maxedges, jk;
+  CglZeroHalfSeparationGraph *s_graph_ext = cglZeroHalfSeparationGraph(s_graph);
 
-  if ( s_graph->sparseMode ) {
-    if ( s_graph->sparseEdges != NULL ) {
-      for (std::unordered_map<std::uint64_t, edge *>::const_iterator it = s_graph->sparseEdges->begin();
-           it != s_graph->sparseEdges->end(); ++it)
-        free_edge(it->second);
-      delete s_graph->sparseEdges;
-    }
-    delete [] s_graph->sparseAdj;
+  if ( s_graph_ext->sparseMode ) {
+    for (std::map<unsigned long long, edge *>::const_iterator it = s_graph_ext->sparseEdges.begin();
+         it != s_graph_ext->sparseEdges.end(); ++it)
+      free_edge(it->second);
     free(s_graph->nodes);
     free(s_graph->ind);
-    free(s_graph);
+    delete s_graph_ext;
     return;
   }
 
@@ -1198,7 +1338,7 @@ void free_sep_graph(separation_graph *s_graph)
   free(s_graph->ind);
   free(s_graph->even_adj_list);
   free(s_graph->odd_adj_list);
-  free(s_graph);
+  delete s_graph_ext;
 }
 
 /* auxiliary graph subroutines - depend on the shortest path code used */
@@ -1223,12 +1363,17 @@ auxiliary_graph *define_aux_graph(separation_graph *s_graph /* input separation 
   int j, k, indjk, auxj1, auxj2, auxk1, auxk2, /*noutj,*/ totoutj, narcs;
   edge *s_edge;
   auxiliary_graph *a_graph;
+  CglZeroHalfAuxiliaryGraph *a_graph_ext;
+  CglZeroHalfSeparationGraph *s_graph_ext = cglZeroHalfSeparationGraph(s_graph);
 
-  a_graph = reinterpret_cast<auxiliary_graph *> (calloc(1,sizeof(auxiliary_graph)));
-  if ( a_graph == NULL ) alloc_error(const_cast<char*>("a_graph"));
+  a_graph_ext = new CglZeroHalfAuxiliaryGraph();
+  a_graph = a_graph_ext;
 
   a_graph->nnodes = 2 * s_graph->nnodes;
   a_graph->narcs = 4 * s_graph->nedges;
+  a_graph_ext->arcEdges = reinterpret_cast<edge **>
+    (calloc(static_cast<size_t>(a_graph->narcs) + 1, sizeof(edge *)));
+  if ( a_graph_ext->arcEdges == NULL ) alloc_error(const_cast<char*>("a_graph->arcEdges"));
 
 #ifndef CGL_NEW_SHORT
   a_graph->nodes = reinterpret_cast<node *> (calloc((a_graph->nnodes + 1),sizeof(node)));
@@ -1246,20 +1391,9 @@ auxiliary_graph *define_aux_graph(separation_graph *s_graph /* input separation 
   narcs = 0; 
   for ( j = 0; j < s_graph->nnodes; j++ ) {
     /* count the number of edges incident with j in the separation graph */
-    if ( s_graph->sparseMode ) {
-      std::vector<edge *> &incident = s_graph->sparseAdj[j];
-      std::sort(incident.begin(), incident.end(),
-        [j](const edge *lhs, const edge *rhs) {
-          const int lhsOther = lhs->endpoint1 == j ? lhs->endpoint2 : lhs->endpoint1;
-          const int rhsOther = rhs->endpoint1 == j ? rhs->endpoint2 : rhs->endpoint1;
-          if (lhsOther != rhsOther)
-            return lhsOther < rhsOther;
-          if (lhs->parity != rhs->parity)
-            return lhs->parity < rhs->parity;
-          if (lhs->constr != rhs->constr)
-            return lhs->constr < rhs->constr;
-          return lhs < rhs;
-        });
+    if ( s_graph_ext->sparseMode ) {
+      std::vector<edge *> &incident = s_graph_ext->sparseAdj[j];
+      std::sort(incident.begin(), incident.end(), CglZeroHalfIncidentEdgeLess(j));
       totoutj = static_cast<int>(incident.size());
     }
     else {
@@ -1283,8 +1417,8 @@ auxiliary_graph *define_aux_graph(separation_graph *s_graph /* input separation 
 #endif
     /* add the edges as arcs outgoing from j to the auxiliary graph */
     //noutj = 0;
-    if ( s_graph->sparseMode ) {
-      const std::vector<edge *> &incident = s_graph->sparseAdj[j];
+    if ( s_graph_ext->sparseMode ) {
+      const std::vector<edge *> &incident = s_graph_ext->sparseAdj[j];
       for (std::vector<edge *>::const_iterator edgeIt = incident.begin(); edgeIt != incident.end(); ++edgeIt) {
         s_edge = *edgeIt;
         k = s_edge->endpoint1 == j ? s_edge->endpoint2 : s_edge->endpoint1;
@@ -1295,15 +1429,15 @@ auxiliary_graph *define_aux_graph(separation_graph *s_graph /* input separation 
 	    (int) (s_edge->weight * ISCALE); 
 	  a_graph->arcs[narcs].head = &(a_graph->nodes[auxk1]);
 	  a_graph->arcs[narcs+totoutj].head = &(a_graph->nodes[auxk2]);
-          a_graph->arcs[narcs].backEdge = s_edge;
-          a_graph->arcs[narcs+totoutj].backEdge = s_edge;
+          a_graph_ext->arcEdges[narcs] = s_edge;
+          a_graph_ext->arcEdges[narcs+totoutj] = s_edge;
 #else
 	  a_graph->arcs[narcs].length = a_graph->arcs[narcs+totoutj].length = 
 	    static_cast<int> (s_edge->weight * ISCALE); 
 	  a_graph->arcs[narcs].to = auxk1;
 	  a_graph->arcs[narcs+totoutj].to = auxk2;
-          a_graph->arcs[narcs].backEdge = s_edge;
-          a_graph->arcs[narcs+totoutj].backEdge = s_edge;
+          a_graph_ext->arcEdges[narcs] = s_edge;
+          a_graph_ext->arcEdges[narcs+totoutj] = s_edge;
 #endif
 	  narcs++; //noutj++;
 	}
@@ -1313,15 +1447,15 @@ auxiliary_graph *define_aux_graph(separation_graph *s_graph /* input separation 
 	    (int) (s_edge->weight * ISCALE); 
 	  a_graph->arcs[narcs].head = &(a_graph->nodes[auxk2]);
 	  a_graph->arcs[narcs+totoutj].head = &(a_graph->nodes[auxk1]);
-          a_graph->arcs[narcs].backEdge = s_edge;
-          a_graph->arcs[narcs+totoutj].backEdge = s_edge;
+          a_graph_ext->arcEdges[narcs] = s_edge;
+          a_graph_ext->arcEdges[narcs+totoutj] = s_edge;
 #else
 	  a_graph->arcs[narcs].length = a_graph->arcs[narcs+totoutj].length = 
 	    static_cast<int> (s_edge->weight * ISCALE); 
 	  a_graph->arcs[narcs].to = auxk2;
 	  a_graph->arcs[narcs+totoutj].to = auxk1;
-          a_graph->arcs[narcs].backEdge = s_edge;
-          a_graph->arcs[narcs+totoutj].backEdge = s_edge;
+          a_graph_ext->arcEdges[narcs] = s_edge;
+          a_graph_ext->arcEdges[narcs+totoutj] = s_edge;
 #endif
 	  narcs++; //noutj++;
 	}
@@ -1340,15 +1474,15 @@ auxiliary_graph *define_aux_graph(separation_graph *s_graph /* input separation 
 	      (int) (s_edge->weight * ISCALE); 
 	    a_graph->arcs[narcs].head = &(a_graph->nodes[auxk1]);
 	    a_graph->arcs[narcs+totoutj].head = &(a_graph->nodes[auxk2]);
-            a_graph->arcs[narcs].backEdge = s_edge;
-            a_graph->arcs[narcs+totoutj].backEdge = s_edge;
+            a_graph_ext->arcEdges[narcs] = s_edge;
+            a_graph_ext->arcEdges[narcs+totoutj] = s_edge;
 #else
 	    a_graph->arcs[narcs].length = a_graph->arcs[narcs+totoutj].length = 
 	      static_cast<int> (s_edge->weight * ISCALE); 
 	    a_graph->arcs[narcs].to = auxk1;
 	    a_graph->arcs[narcs+totoutj].to = auxk2;
-            a_graph->arcs[narcs].backEdge = s_edge;
-            a_graph->arcs[narcs+totoutj].backEdge = s_edge;
+            a_graph_ext->arcEdges[narcs] = s_edge;
+            a_graph_ext->arcEdges[narcs+totoutj] = s_edge;
 #endif
 	    narcs++; //noutj++;
 	  }
@@ -1360,15 +1494,15 @@ auxiliary_graph *define_aux_graph(separation_graph *s_graph /* input separation 
 	      (int) (s_edge->weight * ISCALE); 
 	    a_graph->arcs[narcs].head = &(a_graph->nodes[auxk2]);
 	    a_graph->arcs[narcs+totoutj].head = &(a_graph->nodes[auxk1]);
-            a_graph->arcs[narcs].backEdge = s_edge;
-            a_graph->arcs[narcs+totoutj].backEdge = s_edge;
+            a_graph_ext->arcEdges[narcs] = s_edge;
+            a_graph_ext->arcEdges[narcs+totoutj] = s_edge;
 #else
 	    a_graph->arcs[narcs].length = a_graph->arcs[narcs+totoutj].length = 
 	      static_cast<int> (s_edge->weight * ISCALE); 
 	    a_graph->arcs[narcs].to = auxk2;
 	    a_graph->arcs[narcs+totoutj].to = auxk1;
-            a_graph->arcs[narcs].backEdge = s_edge;
-            a_graph->arcs[narcs+totoutj].backEdge = s_edge;
+            a_graph_ext->arcEdges[narcs] = s_edge;
+            a_graph_ext->arcEdges[narcs+totoutj] = s_edge;
 #endif
 	    narcs++; //noutj++;
 	  }
@@ -1504,9 +1638,10 @@ void print_aux_graph(auxiliary_graph *a_graph)
 
 void free_aux_graph(auxiliary_graph *a_graph)
 {
+  CglZeroHalfAuxiliaryGraph *a_graph_ext = cglZeroHalfAuxiliaryGraph(a_graph);
   free(a_graph->nodes);
   free(a_graph->arcs);
-  free(a_graph);
+  delete a_graph_ext;
 }
 
 /* odd cycles management subroutines */
@@ -2035,13 +2170,14 @@ short int Cgl012Cut::best_cut(
   double original_slack, best_even_slack, best_odd_slack; 
   int *vars_to_weak;  
   info_weak *info_even_weak, *info_odd_weak; 
+  CglZeroHalfCutState *cut_state = cglZeroHalfCutState(inp_ilp);
 
   /* choose the best weakening for the variables whose coefficient
      is not odd - this hopefully produces a stronger cut than that
      associated with the weakened inequalities to define the edges */
 
   ensureVarsToWeakBufferCapacity(inp_ilp->mc);
-  vars_to_weak = varsToWeakBuffer_.data();
+  vars_to_weak = cut_state->varsToWeakBuffer.data();
   
   n_to_weak = 0;
   original_slack = 0.0;
@@ -2411,16 +2547,17 @@ short int only_viol /* flag which tells whether only an inequality of
   double best_even_e, best_even_o, best_odd_e, best_odd_o;
   short int *type_even_weak, *type_odd_weak,   
 	    *switch_even_weak, *switch_odd_weak;
+  CglZeroHalfCutState *cut_state = cglZeroHalfCutState(inp_ilp);
 
 #ifdef CGL_ZH_ADVANCED_DEBUG_TIMING
   second_(&tii);
 #endif
 
   ensureBestWeakeningBufferCapacity(p_ilp->mc);
-  type_even_weak = typeEvenWeakBuffer_.data();
-  switch_even_weak = switchEvenWeakBuffer_.data();
-  type_odd_weak = typeOddWeakBuffer_.data();
-  switch_odd_weak = switchOddWeakBuffer_.data();
+  type_even_weak = cut_state->typeEvenWeakBuffer.data();
+  switch_even_weak = cut_state->switchEvenWeakBuffer.data();
+  type_odd_weak = cut_state->typeOddWeakBuffer.data();
+  switch_odd_weak = cut_state->switchOddWeakBuffer.data();
 
   if ( original_parity == EVEN ) {
     (*best_even_slack) = original_slack;
@@ -2573,6 +2710,7 @@ cut_list *Cgl012Cut::basic_separation()
   cycle_list *short_cycle_list;
   cut *violated_cut;
   cut_list *out_cuts;
+  CglZeroHalfCutState *cut_state = cglZeroHalfCutState(inp_ilp);
 
   /* construct the separation graph by the standard weakening procedure */
   
@@ -2615,16 +2753,16 @@ cut_list *Cgl012Cut::basic_separation()
         zhRowPairCount = (p_ilp->mtcnt[i] >= 1) ? 1 : 0;
       else
         zhRowPairCount = (p_ilp->mtcnt[i] * (p_ilp->mtcnt[i] - 1)) / 2;
-      if ( rowMaxPairCount_ >= 0 && zhRowPairCount > rowMaxPairCount_ )
+      if ( cut_state->rowMaxPairCount >= 0 && zhRowPairCount > cut_state->rowMaxPairCount )
         continue;
-      if ( rowMaxFractionalCount_ >= 0 ) {
+      if ( cut_state->rowMaxFractionalCount >= 0 ) {
         int zhFractionalHistogram[10];
         int zhFractionalCount = 0;
         int zhVeryFractionalCount = 0;
         double zhFractionalSum = 0.0;
         cglZeroHalfCollectFractionality(inp_ilp, i, zhFractionalHistogram,
           &zhFractionalCount, &zhFractionalSum, &zhVeryFractionalCount);
-        if ( zhFractionalCount > rowMaxFractionalCount_ )
+        if ( zhFractionalCount > cut_state->rowMaxFractionalCount )
           continue;
       }
       if ( p_ilp->mtcnt[i] == 1 ) {
@@ -2661,7 +2799,7 @@ cut_list *Cgl012Cut::basic_separation()
 	    original_parity = p_ilp->mrhs[i];
 	    n_to_weak = 0;
 	    ensureVarsToWeakBufferCapacity(inp_ilp->mc);
-	    vars_to_weak = varsToWeakBuffer_.data();
+	    vars_to_weak = cut_state->varsToWeakBuffer.data();
 	    for ( ofsl = 0; ofsl < p_ilp->mtcnt[i]; ofsl++ ) 
 	      if ( ofsl != ofsj && ofsl != ofsk ) {
 		l = p_ilp->mtind[begi+ofsl];
@@ -4080,18 +4218,20 @@ char **csense /* senses of the cuts: 'L', 'G' or 'E' */
 #endif
   errorNo=0;
   cut_list *out_cuts, *add_cuts;
+  CglZeroHalfCutState *cut_state = cglZeroHalfCutState(inp_ilp);
 #ifdef CGL_ZH_ADVANCED_DEBUG_TIMING
   second_(&tti);
 #endif
 
   aggr = aggressive; 
-  profileStartSeconds_ = CoinGetTimeOfDay();
+  if ( cut_state != NULL )
+    cut_state->profileStartSeconds = CoinGetTimeOfDay();
 
   /* load the input ILP into an internal data structure */
   
   //ilp_load(mr,mc,mnz,mtbeg,mtcnt,mtind,mtval,
   //   vlb,vub,mrhs,msense);
-  if (!inp_ilp)
+  if ( cut_state == NULL || !cut_state->loaded )
       return FALSE;
   inp_ilp->xstar = xstar;
   
@@ -4277,14 +4417,9 @@ Cgl012Cut::Cgl012Cut () :
   errorNo(0),
   sep_iter(0),
   vlog(NULL),
-  aggr(true),
-  maxSeconds_(0.0),
-  profileStartSeconds_(0.0),
-  sepGraphSparseThreshold_(MAX_SEP_GRAPH_ACTIVE_NODES),
-  rowMaxPairCount_(-1),
-  rowMaxFractionalCount_(-1)
+  aggr(true)
 {
-  // nothing to do here
+  inp_ilp = new CglZeroHalfIlp();
 }
 //-------------------------------------------------------------------
 // Copy constructor 
@@ -4298,15 +4433,19 @@ Cgl012Cut::Cgl012Cut (const Cgl012Cut & rhs) :
   errorNo(rhs.errorNo),
   sep_iter(rhs.sep_iter),
   vlog(NULL),
-  aggr(rhs.aggr),
-  maxSeconds_(rhs.maxSeconds_),
-  profileStartSeconds_(0.0),
-  sepGraphSparseThreshold_(rhs.sepGraphSparseThreshold_),
-  rowMaxPairCount_(rhs.rowMaxPairCount_),
-  rowMaxFractionalCount_(rhs.rowMaxFractionalCount_)
+  aggr(rhs.aggr)
 {
   if (rhs.p_ilp||rhs.vlog||inp_ilp)
     abort();  
+  CglZeroHalfIlp *impl = new CglZeroHalfIlp();
+  inp_ilp = impl;
+  const CglZeroHalfCutState *rhs_state = cglZeroHalfCutState(rhs.inp_ilp);
+  if ( rhs_state != NULL ) {
+    impl->state.maxSeconds = rhs_state->maxSeconds;
+    impl->state.sepGraphSparseThreshold = rhs_state->sepGraphSparseThreshold;
+    impl->state.rowMaxPairCount = rhs_state->rowMaxPairCount;
+    impl->state.rowMaxFractionalCount = rhs_state->rowMaxFractionalCount;
+  }
 }
 
 //-------------------------------------------------------------------
@@ -4317,9 +4456,11 @@ Cgl012Cut::~Cgl012Cut ()
 #ifdef CGL_ZH_ADVANCED_DEBUG_CONSTRAINT_PROFILING
   cglZeroHalfConstraintProfileStates().erase(this);
 #endif
+  CglZeroHalfIlp *impl = static_cast<CglZeroHalfIlp *>(inp_ilp);
   free_log_var();
   free_parity_ilp();
   free_ilp();
+  delete impl;
 }
 
 //----------------------------------------------------------------
@@ -4333,7 +4474,8 @@ Cgl012Cut::operator=(
 #ifdef CGL_ZH_ADVANCED_DEBUG_CONSTRAINT_PROFILING
     cglZeroHalfConstraintProfileStates().erase(this);
 #endif
-    if (rhs.p_ilp||rhs.vlog||inp_ilp)
+    CglZeroHalfCutState *state = cglZeroHalfCutState(inp_ilp);
+    if (rhs.p_ilp||rhs.vlog||(state != NULL && state->loaded))
       abort();  
     free_log_var();
     free_parity_ilp();
@@ -4355,51 +4497,70 @@ Cgl012Cut::operator=(
     errorNo = rhs.errorNo;
     sep_iter = rhs.sep_iter;
     aggr = rhs.aggr;
-    maxSeconds_ = rhs.maxSeconds_;
-    profileStartSeconds_ = 0.0;
-    sepGraphSparseThreshold_ = rhs.sepGraphSparseThreshold_;
-    rowMaxPairCount_ = rhs.rowMaxPairCount_;
-    rowMaxFractionalCount_ = rhs.rowMaxFractionalCount_;
+    if ( state == NULL ) {
+      inp_ilp = new CglZeroHalfIlp();
+      state = cglZeroHalfCutState(inp_ilp);
+    }
+    const CglZeroHalfCutState *rhs_state = cglZeroHalfCutState(rhs.inp_ilp);
+    if ( rhs_state != NULL ) {
+      state->maxSeconds = rhs_state->maxSeconds;
+      state->sepGraphSparseThreshold = rhs_state->sepGraphSparseThreshold;
+      state->rowMaxPairCount = rhs_state->rowMaxPairCount;
+      state->rowMaxFractionalCount = rhs_state->rowMaxFractionalCount;
+    }
+    state->profileStartSeconds = 0.0;
   }
   return *this;
 }
 
 void Cgl012Cut::setMaxSeconds(double value)
 {
-  maxSeconds_ = value;
+  CglZeroHalfCutState *state = cglZeroHalfCutState(inp_ilp);
+  if ( state != NULL )
+    state->maxSeconds = value;
 }
 
 double Cgl012Cut::getMaxSeconds() const
 {
-  return maxSeconds_;
+  const CglZeroHalfCutState *state = cglZeroHalfCutState(inp_ilp);
+  return state != NULL ? state->maxSeconds : 0.0;
 }
 
 void Cgl012Cut::setSepGraphSparseThreshold(int value)
 {
-  sepGraphSparseThreshold_ = value;
+  CglZeroHalfCutState *state = cglZeroHalfCutState(inp_ilp);
+  if ( state != NULL )
+    state->sepGraphSparseThreshold = value;
 }
 
 int Cgl012Cut::getSepGraphSparseThreshold() const
 {
-  return sepGraphSparseThreshold_;
+  const CglZeroHalfCutState *state = cglZeroHalfCutState(inp_ilp);
+  return state != NULL ? state->sepGraphSparseThreshold : MAX_SEP_GRAPH_ACTIVE_NODES;
 }
 
 void Cgl012Cut::setRowMaxPairCount(int value)
 {
-  rowMaxPairCount_ = value;
+  CglZeroHalfCutState *state = cglZeroHalfCutState(inp_ilp);
+  if ( state != NULL )
+    state->rowMaxPairCount = value;
 }
 
 int Cgl012Cut::getRowMaxPairCount() const
 {
-  return rowMaxPairCount_;
+  const CglZeroHalfCutState *state = cglZeroHalfCutState(inp_ilp);
+  return state != NULL ? state->rowMaxPairCount : -1;
 }
 
 void Cgl012Cut::setRowMaxFractionalCount(int value)
 {
-  rowMaxFractionalCount_ = value;
+  CglZeroHalfCutState *state = cglZeroHalfCutState(inp_ilp);
+  if ( state != NULL )
+    state->rowMaxFractionalCount = value;
 }
 
 int Cgl012Cut::getRowMaxFractionalCount() const
 {
-  return rowMaxFractionalCount_;
+  const CglZeroHalfCutState *state = cglZeroHalfCutState(inp_ilp);
+  return state != NULL ? state->rowMaxFractionalCount : -1;
 }
