@@ -8,11 +8,10 @@
 #include "Cgl012cut.hpp"
 #include "CglZeroHalf.hpp"
 #include <algorithm>
-#include <cstdint>
 #include <climits>
 #include <cmath>
+#include <map>
 #include <string>
-#include <unordered_map>
 #include <vector>
 static const int MAX_CUTS = 10000000;
 //#define CGL_ZH_ADVANCED_DEBUG_PRINT_TABU
@@ -124,7 +123,7 @@ cglZeroHalfCutState(const ilp *problem)
 
 struct CglZeroHalfSeparationGraph : separation_graph {
   bool sparseMode;
-  std::unordered_map<std::uint64_t, edge *> sparseEdges;
+  std::map<unsigned long long, edge *> sparseEdges;
   std::vector<std::vector<edge *> > sparseAdj;
 
   CglZeroHalfSeparationGraph()
@@ -146,6 +145,28 @@ struct CglZeroHalfAuxiliaryGraph : auxiliary_graph {
   ~CglZeroHalfAuxiliaryGraph()
   {
     free(arcEdges);
+  }
+};
+
+struct CglZeroHalfIncidentEdgeLess {
+  int node;
+
+  CglZeroHalfIncidentEdgeLess(int node_)
+    : node(node_)
+  {
+  }
+
+  bool operator()(const edge *lhs, const edge *rhs) const
+  {
+    const int lhsOther = lhs->endpoint1 == node ? lhs->endpoint2 : lhs->endpoint1;
+    const int rhsOther = rhs->endpoint1 == node ? rhs->endpoint2 : rhs->endpoint1;
+    if (lhsOther != rhsOther)
+      return lhsOther < rhsOther;
+    if (lhs->parity != rhs->parity)
+      return lhs->parity < rhs->parity;
+    if (lhs->constr != rhs->constr)
+      return lhs->constr < rhs->constr;
+    return lhs < rhs;
   }
 };
 
@@ -201,12 +222,12 @@ cglZeroHalfUseSparseSepGraph(int nnodes, long long maxedges, int sparseThreshold
   return false;
 }
 
-static std::uint64_t
+static unsigned long long
 cglZeroHalfSparseEdgeKey(int j, int k, short int parity)
 {
-  const std::uint64_t endpoint1 = static_cast<std::uint64_t>(j < k ? j : k);
-  const std::uint64_t endpoint2 = static_cast<std::uint64_t>(j < k ? k : j);
-  return (endpoint1 << 33) | (endpoint2 << 1) | static_cast<std::uint64_t>(parity == ODD ? 1 : 0);
+  const unsigned long long endpoint1 = static_cast<unsigned long long>(j < k ? j : k);
+  const unsigned long long endpoint2 = static_cast<unsigned long long>(j < k ? k : j);
+  return (endpoint1 << 33) | (endpoint2 << 1) | static_cast<unsigned long long>(parity == ODD ? 1 : 0);
 }
 
 static edge *
@@ -283,10 +304,10 @@ struct CglZeroHalfConstraintProfileState {
   std::vector<double> usefulViolationSums;
 };
 
-static std::unordered_map<const Cgl012Cut *, CglZeroHalfConstraintProfileState> &
+static std::map<const Cgl012Cut *, CglZeroHalfConstraintProfileState> &
 cglZeroHalfConstraintProfileStates()
 {
-  static std::unordered_map<const Cgl012Cut *, CglZeroHalfConstraintProfileState> states;
+  static std::map<const Cgl012Cut *, CglZeroHalfConstraintProfileState> states;
   return states;
 }
 
@@ -515,7 +536,7 @@ void Cgl012Cut::zhProfileFlushRound(int round, int generatedCuts)
   if (path == NULL || !path[0])
     return;
 
-  const std::unordered_map<const Cgl012Cut *, CglZeroHalfConstraintProfileState>::const_iterator found =
+  const std::map<const Cgl012Cut *, CglZeroHalfConstraintProfileState>::const_iterator found =
     cglZeroHalfConstraintProfileStates().find(this);
   if (found == cglZeroHalfConstraintProfileStates().end())
     return;
@@ -1188,8 +1209,8 @@ separation_graph *update_weight_sep_graph(
   
   indj = s_graph->ind[j]; indk = s_graph->ind[k]; 
   if ( s_graph_ext->sparseMode ) {
-    const std::uint64_t key = cglZeroHalfSparseEdgeKey(indj,indk,parity);
-    std::unordered_map<std::uint64_t, edge *>::iterator it = s_graph_ext->sparseEdges.find(key);
+    const unsigned long long key = cglZeroHalfSparseEdgeKey(indj,indk,parity);
+    std::map<unsigned long long, edge *>::iterator it = s_graph_ext->sparseEdges.find(key);
     old_edge = (it == s_graph_ext->sparseEdges.end()) ? NULL : it->second;
     if ( old_edge == NULL ) {
       new_edge = reinterpret_cast<edge *> (calloc(1,sizeof(edge)));
@@ -1274,7 +1295,7 @@ void print_sep_graph(separation_graph *s_graph)
   print_int_vect(const_cast<char*>("nodes"),s_graph->nodes,nnodes);
   print_int_vect(const_cast<char*>("ind"),s_graph->ind,nnodes);
   if ( s_graph_ext->sparseMode ) {
-    for (std::unordered_map<std::uint64_t, edge *>::const_iterator it = s_graph_ext->sparseEdges.begin();
+    for (std::map<unsigned long long, edge *>::const_iterator it = s_graph_ext->sparseEdges.begin();
          it != s_graph_ext->sparseEdges.end(); ++it)
       print_edge(it->second);
     return;
@@ -1296,7 +1317,7 @@ void free_sep_graph(separation_graph *s_graph)
   CglZeroHalfSeparationGraph *s_graph_ext = cglZeroHalfSeparationGraph(s_graph);
 
   if ( s_graph_ext->sparseMode ) {
-    for (std::unordered_map<std::uint64_t, edge *>::const_iterator it = s_graph_ext->sparseEdges.begin();
+    for (std::map<unsigned long long, edge *>::const_iterator it = s_graph_ext->sparseEdges.begin();
          it != s_graph_ext->sparseEdges.end(); ++it)
       free_edge(it->second);
     free(s_graph->nodes);
@@ -1372,18 +1393,7 @@ auxiliary_graph *define_aux_graph(separation_graph *s_graph /* input separation 
     /* count the number of edges incident with j in the separation graph */
     if ( s_graph_ext->sparseMode ) {
       std::vector<edge *> &incident = s_graph_ext->sparseAdj[j];
-      std::sort(incident.begin(), incident.end(),
-        [j](const edge *lhs, const edge *rhs) {
-          const int lhsOther = lhs->endpoint1 == j ? lhs->endpoint2 : lhs->endpoint1;
-          const int rhsOther = rhs->endpoint1 == j ? rhs->endpoint2 : rhs->endpoint1;
-          if (lhsOther != rhsOther)
-            return lhsOther < rhsOther;
-          if (lhs->parity != rhs->parity)
-            return lhs->parity < rhs->parity;
-          if (lhs->constr != rhs->constr)
-            return lhs->constr < rhs->constr;
-          return lhs < rhs;
-        });
+      std::sort(incident.begin(), incident.end(), CglZeroHalfIncidentEdgeLess(j));
       totoutj = static_cast<int>(incident.size());
     }
     else {
